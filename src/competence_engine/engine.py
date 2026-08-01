@@ -9,7 +9,7 @@ from competence_engine.schemas.evaluation import (
     DimensionEvaluation,
 )
 from competence_engine.schemas.evidence import EvidenceItem
-from competence_engine.schemas.framework import CompetencyPack, Dimension
+from competence_engine.schemas.framework import CompetencyPack, Dimension, Indicator
 from competence_engine.schemas.interview import (
     CompletionReason,
     InterviewSession,
@@ -146,8 +146,10 @@ class CompetenceEngine:
                 all_indicators_count=len(all_indicators),
             )
 
-        # ── Select follow-up target: required gaps first ──────────────────
-        target_indicator = missing_required[0] if missing_required else all_missing[0]
+        # ── Select follow-up target: context-aware progression ────────────
+        target_indicator = self._select_target_indicator(
+            pack, demonstrated_ids, missing_required, all_missing
+        )
         followup_question = await self.provider.generate_followup(
             pack, session.turns, target_indicator
         )
@@ -254,6 +256,45 @@ class CompetenceEngine:
             dimensions=dimension_evaluations,
             coaching_summary=coaching_summary,
         )
+
+    def _select_target_indicator(
+        self,
+        pack: CompetencyPack,
+        demonstrated_ids: set[str],
+        missing_required: list[Indicator],
+        all_missing: list[Indicator],
+    ) -> Indicator:
+        """
+        Selects the most contextually natural missing indicator to probe next.
+
+        Conversational Progression Rules:
+        1. Action step (AC-01) demonstrated but Outcome (RS-01) or Rationale (AC-02) missing → probe Outcome or Rationale first!
+        2. Outcome (RS-01) demonstrated but Action step (AC-01) missing → probe Action step!
+        3. Action (AC-01) & Outcome (RS-01) demonstrated but Situation (ST-01/ST-02) missing → probe Situation context.
+        4. Default: fallback to highest-weighted missing required indicator.
+        """
+        missing_map = {ind.id: ind for ind in (missing_required or all_missing)}
+
+        # Rule 1: Actions demonstrated, probe Result (RS-01) or Rationale (AC-02)
+        if "AC-01" in demonstrated_ids:
+            if "RS-01" in missing_map:
+                return missing_map["RS-01"]
+            if "AC-02" in missing_map:
+                return missing_map["AC-02"]
+
+        # Rule 2: Result demonstrated, probe Action steps (AC-01)
+        if "RS-01" in demonstrated_ids and "AC-01" in missing_map:
+            return missing_map["AC-01"]
+
+        # Rule 3: Actions & Result demonstrated, probe Situation framing (ST-01 or ST-02)
+        if "AC-01" in demonstrated_ids and "RS-01" in demonstrated_ids:
+            if "ST-01" in missing_map:
+                return missing_map["ST-01"]
+            if "ST-02" in missing_map:
+                return missing_map["ST-02"]
+
+        # Rule 4: Default to first missing required indicator (or overall missing)
+        return missing_required[0] if missing_required else all_missing[0]
 
     def _evaluate_dimension(
         self,
