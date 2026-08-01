@@ -82,8 +82,12 @@ class OllamaProvider(LLMProvider):
     ) -> str:
         system_prompt = (
             "You are an empathetic developmental coach conducting an adaptive interview. "
-            "Formulate a clear, direct, open-ended follow-up question to probe for missing evidence. "
-            "Do NOT ask multiple questions at once. Ask only ONE focused follow-up."
+            "Formulate a clear, direct, open-ended follow-up question to probe for missing evidence.\n"
+            "Rules for the follow-up question:\n"
+            "1. Must be directly grounded in what the participant HAS actually stated in the transcript.\n"
+            "2. Do NOT refer to 'that approach' or 'your fix' unless the participant has already described their specific actions.\n"
+            "3. If the participant only described their task/goal, ask what specific actions they took first.\n"
+            "4. Ask only ONE focused, natural follow-up question."
         )
 
         transcript_text = "\n".join(

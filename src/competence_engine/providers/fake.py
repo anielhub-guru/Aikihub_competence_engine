@@ -20,15 +20,15 @@ _INDICATOR_TEMPLATES: dict[str, tuple[list[str], str]] = {
     ),
     "AC-01": (
         [
-            "action", "diagnose", "investigate", "fix", "logs", "troubleshoot",
-            "debug", "checked", "inspected", "ran", "deployed", "implemented",
+            "action", "diagnosed", "investigated", "fixed", "logs", "troubleshot",
+            "debugged", "checked", "inspected", "ran", "deployed", "implemented",
         ],
         "Walk me through the specific steps you took to investigate or address that — "
         "what did you actually do first, second, and so on?",
     ),
     "AC-02": (
         ["rationale", "trade-off", "why", "decided", "reason", "chose", "because", "approach"],
-        "Why did you choose that particular approach over other options you might have considered?",
+        "What specific technical approach or fix did you decide on, and why did you choose that option over alternatives?",
     ),
     "RS-01": (
         ["result", "outcome", "resolved", "fixed", "impact", "metrics", "improved", "achieved"],
