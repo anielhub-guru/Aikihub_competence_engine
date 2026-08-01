@@ -1,0 +1,30 @@
+"""Pydantic schemas for Final Deterministic Evaluation and Coaching Summaries."""
+
+from pydantic import BaseModel, Field
+
+from competence_engine.schemas.evidence import EvidenceItem
+
+
+class DimensionEvaluation(BaseModel):
+    dimension_id: str = Field(..., description="Dimension ID")
+    name: str = Field(..., description="Dimension name")
+    weight: float = Field(..., description="Dimension weight")
+    score: float = Field(..., ge=0.0, le=1.0, description="Calculated score (0.0 to 1.0)")
+    confidence: float = Field(..., ge=0.0, le=1.0, description="Evidence sufficiency confidence (0.0 to 1.0)")
+    demonstrated_indicators: list[str] = Field(default_factory=list, description="IDs of demonstrated indicators")
+    missing_indicators: list[str] = Field(default_factory=list, description="IDs of missing indicators")
+    evidence: list[EvidenceItem] = Field(default_factory=list, description="Evidence items for this dimension")
+
+
+class CoachingSummary(BaseModel):
+    key_strength: str = Field(..., description="Observed primary strength based on evidence")
+    next_improvement: str = Field(..., description="Single focused recommendation for next improvement")
+
+
+class CompletedEvaluation(BaseModel):
+    session_id: str = Field(..., description="Interview session ID")
+    framework_id: str = Field(..., description="Competency pack framework ID")
+    overall_score: float = Field(..., ge=0.0, le=1.0, description="Deterministic overall proficiency score")
+    evidence_confidence: float = Field(..., ge=0.0, le=1.0, description="Overall evidence-sufficiency confidence")
+    dimensions: list[DimensionEvaluation] = Field(default_factory=list)
+    coaching_summary: CoachingSummary = Field(...)

@@ -1,0 +1,63 @@
+{
+  "id": "star_problem_solving",
+  "name": "STAR Problem Solving & Technical Communication",
+  "description": "Evaluates a participant's ability to communicate technical challenges, diagnostic choices, actions, and outcomes using the STAR framework.",
+  "opening_question": "Can you describe a challenging technical problem or incident you encountered recently, how you diagnosed it, and how you resolved it?",
+  "max_question_budget": 4,
+  "dimensions": [
+    {
+      "id": "situation_task",
+      "name": "Situation & Task Framing",
+      "weight": 0.25,
+      "description": "Clearly articulates the technical context, constraints, and objective.",
+      "indicators": [
+        {
+          "id": "ST-01",
+          "description": "Describes background situation and problem context clearly.",
+          "required": true
+        },
+        {
+          "id": "ST-02",
+          "description": "Explains individual responsibility or team objective.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "action_execution",
+      "name": "Action & Systematic Diagnosis",
+      "weight": 0.45,
+      "description": "Explains concrete diagnostic steps, trade-offs evaluated, and specific actions taken.",
+      "indicators": [
+        {
+          "id": "AC-01",
+          "description": "Details specific technical investigation or troubleshooting steps.",
+          "required": true
+        },
+        {
+          "id": "AC-02",
+          "description": "Explains rationale for chosen fix or resolution path.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "result_reflection",
+      "name": "Result & Impact Reflection",
+      "weight": 0.30,
+      "description": "Quantifies outcomes, learnings, and preventive measures taken.",
+      "indicators": [
+        {
+          "id": "RS-01",
+          "description": "States final outcome or resolution result clearly.",
+          "required": true
+        },
+        {
+          "id": "RS-02",
+          "description": "Reflects on key learnings or post-incident improvements.",
+          "required": false
+        }
+      ]
+    }
+  ]
+}
