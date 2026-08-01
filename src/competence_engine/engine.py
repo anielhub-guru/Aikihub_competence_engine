@@ -296,31 +296,73 @@ class CompetenceEngine:
         self,
         dimensions: list[DimensionEvaluation],
     ) -> CoachingSummary:
-        # Find highest scoring dimension for strength
-        sorted_by_score = sorted(dimensions, key=lambda d: d.score, reverse=True)
+        # ── Key strength: highest weighted-score dimension with evidence quote ──
+        scored = [d for d in dimensions if d.score > 0.0]
+        sorted_by_score = sorted(scored, key=lambda d: d.weight * d.score, reverse=True)
         top_dim = sorted_by_score[0] if sorted_by_score else None
 
-        if top_dim and top_dim.score > 0.0:
+        if top_dim and top_dim.evidence:
+            # Surface the first verbatim quote as proof
+            first_quote = top_dim.evidence[0].quote
             key_strength = (
-                f"Strong performance in {top_dim.name} (score: {top_dim.score:.0%}). "
-                f"Demonstrated {len(top_dim.demonstrated_indicators)} indicator(s)."
+                f"You demonstrated clear competence in *{top_dim.name}* "
+                f"(score {top_dim.score:.0%}). "
+                f"For example, you said: \"{first_quote}\". "
+                f"This directly evidenced {len(top_dim.demonstrated_indicators)} "
+                f"of {len(top_dim.demonstrated_indicators) + len(top_dim.missing_indicators)} "
+                f"expected indicators."
+            )
+        elif top_dim:
+            key_strength = (
+                f"You showed engagement with *{top_dim.name}* (score {top_dim.score:.0%}), "
+                f"though more concrete detail would strengthen the evidence."
             )
         else:
-            key_strength = "Initial engagement demonstrated willingness to discuss technical problem-solving."
+            key_strength = (
+                "You engaged with the question, which is the starting point. "
+                "Providing specific, concrete examples in future responses will help "
+                "surface your full capability."
+            )
 
-        # Find dimension with most missing indicators or lowest score for improvement
-        sorted_by_missing = sorted(dimensions, key=lambda d: len(d.missing_indicators), reverse=True)
-        improve_dim = sorted_by_missing[0] if sorted_by_missing else None
+        # ── Next improvement: dimension with highest weighted gap ──────────────
+        # Prioritise by: (weight × proportion missing), so a 45%-weighted dim
+        # with 2/2 missing outranks a 25%-weighted dim with 1/2 missing.
+        def gap_priority(d: DimensionEvaluation) -> float:
+            total = len(d.demonstrated_indicators) + len(d.missing_indicators)
+            if total == 0:
+                return 0.0
+            return d.weight * (len(d.missing_indicators) / total)
 
-        if improve_dim and improve_dim.missing_indicators:
+        sorted_by_gap = sorted(dimensions, key=gap_priority, reverse=True)
+        improve_dim = sorted_by_gap[0] if sorted_by_gap and sorted_by_gap[0].missing_indicators else None
+
+        if improve_dim:
+            # Describe what the missing indicators actually require
+            missing_descriptions = []
+            for dim in dimensions:
+                if dim.dimension_id == improve_dim.dimension_id:
+                    # We don't have access to the full pack here — describe by ID
+                    missing_descriptions = improve_dim.missing_indicators
+                    break
+
             next_improvement = (
-                f"Focus on strengthening {improve_dim.name} by providing explicit evidence "
-                f"for missing indicators: {', '.join(improve_dim.missing_indicators)}."
+                f"Your biggest growth opportunity is *{improve_dim.name}* "
+                f"(currently {improve_dim.score:.0%}, weight {improve_dim.weight:.0%} of total score). "
+                f"The interview did not capture evidence for: "
+                f"{', '.join(missing_descriptions)}. "
+                f"In your next practice, aim to explicitly address "
+                f"{'that indicator' if len(missing_descriptions) == 1 else 'those indicators'} "
+                f"with a specific example and its measurable outcome."
             )
         else:
-            next_improvement = "Continue practicing thorough technical framing and reflecting on post-incident learnings."
+            next_improvement = (
+                "Excellent — all required indicators were demonstrated. "
+                "Continue developing optional depth indicators such as post-incident reflection "
+                "and preventive learning to further elevate your evaluation."
+            )
 
         return CoachingSummary(
             key_strength=key_strength,
             next_improvement=next_improvement,
         )
+
