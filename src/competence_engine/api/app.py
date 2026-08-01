@@ -14,6 +14,7 @@ from competence_engine.providers.factory import create_provider
 from competence_engine.schemas.evaluation import CompletedEvaluation
 from competence_engine.schemas.framework import CompetencyPack
 from competence_engine.schemas.interview import InterviewSession
+from competence_engine.schemas.responses import TurnFeedback
 from competence_engine.storage.sqlite import SQLiteSessionStore
 
 app = FastAPI(
@@ -91,7 +92,7 @@ def get_interview(session_id: str) -> InterviewSession:
 
 
 @app.post("/api/v1/interviews/{session_id}/responses", tags=["Interviews"])
-async def submit_response(session_id: str, req: SubmitResponseRequest) -> InterviewSession:
+async def submit_response(session_id: str, req: SubmitResponseRequest) -> TurnFeedback:
     try:
         return await engine.submit_response(session_id, req.text)
     except KeyError as e:

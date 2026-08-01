@@ -16,6 +16,7 @@ from competence_engine.schemas.interview import (
     SessionStatus,
     Turn,
 )
+from competence_engine.schemas.responses import TurnFeedback
 from competence_engine.storage.sqlite import SQLiteSessionStore
 
 
@@ -75,7 +76,7 @@ class CompetenceEngine:
         self,
         session_id: str,
         response_text: str,
-    ) -> InterviewSession:
+    ) -> TurnFeedback:
         session = self.store.get_session(session_id)
         if not session:
             raise KeyError(f"Interview session '{session_id}' not found.")
@@ -85,14 +86,21 @@ class CompetenceEngine:
 
         pack = self.get_pack(session.framework_id)
         current_turn = session.turns[-1]
+        analysed_turn_id = current_turn.turn_id
         current_turn.response = response_text.strip()
 
-        # Reject trivial / insufficient responses without crashing
+        # Reject trivial / insufficient responses
         if len(current_turn.response) < 3:
             session.status = SessionStatus.COMPLETE
             session.completion_reason = CompletionReason.INSUFFICIENT_PARTICIPANT_RESPONSE
             self.store.save_session(session)
-            return session
+            return self._build_feedback(
+                session=session,
+                turn_id=analysed_turn_id,
+                extracted_this_turn=[],
+                next_question=None,
+                all_indicators_count=sum(len(d.indicators) for d in pack.dimensions),
+            )
 
         session.status = SessionStatus.ANALYZE
 
@@ -111,50 +119,93 @@ class CompetenceEngine:
         demonstrated_ids = {ev.indicator_id for ev in session.evidence if ev.demonstrated}
         required_indicators = [ind for ind in all_indicators if ind.required]
         missing_required = [ind for ind in required_indicators if ind.id not in demonstrated_ids]
+        all_missing = [ind for ind in all_indicators if ind.id not in demonstrated_ids]
 
-        # Evaluate stopping rules
-        all_required_demonstrated = len(missing_required) == 0
-
-        if all_required_demonstrated and len(demonstrated_ids) == len(all_indicators):
+        # ── Stopping rules ────────────────────────────────────────────────
+        if not all_missing:
             session.status = SessionStatus.COMPLETE
             session.completion_reason = CompletionReason.EVIDENCE_SUFFICIENT
             self.store.save_session(session)
-            return session
+            return self._build_feedback(
+                session=session,
+                turn_id=analysed_turn_id,
+                extracted_this_turn=extraction.evidence_items,
+                next_question=None,
+                all_indicators_count=len(all_indicators),
+            )
 
         if session.questions_asked >= pack.max_question_budget:
             session.status = SessionStatus.COMPLETE
             session.completion_reason = CompletionReason.QUESTION_BUDGET_EXHAUSTED
             self.store.save_session(session)
-            return session
+            return self._build_feedback(
+                session=session,
+                turn_id=analysed_turn_id,
+                extracted_this_turn=extraction.evidence_items,
+                next_question=None,
+                all_indicators_count=len(all_indicators),
+            )
 
-        # Select highest-priority missing indicator (prefer missing required ones first)
-        all_missing = [ind for ind in all_indicators if ind.id not in demonstrated_ids]
-        if not all_missing:
-            session.status = SessionStatus.COMPLETE
-            session.completion_reason = CompletionReason.EVIDENCE_SUFFICIENT
-            self.store.save_session(session)
-            return session
-
-        # Sort missing: required indicators first, then by dimension order
+        # ── Select follow-up target: required gaps first ──────────────────
         target_indicator = missing_required[0] if missing_required else all_missing[0]
-
-        # Generate follow-up question
-        followup_question = await self.provider.generate_followup(pack, session.turns, target_indicator)
-
-        next_turn_id = f"turn_{len(session.turns) + 1}"
-        next_turn = Turn(
-            turn_id=next_turn_id,
-            question=followup_question,
-            response=None,
+        followup_question = await self.provider.generate_followup(
+            pack, session.turns, target_indicator
         )
 
+        next_turn_id = f"turn_{len(session.turns) + 1}"
+        next_turn = Turn(turn_id=next_turn_id, question=followup_question, response=None)
         session.turns.append(next_turn)
         session.current_turn = len(session.turns)
         session.questions_asked += 1
         session.status = SessionStatus.ASK
 
         self.store.save_session(session)
-        return session
+        return self._build_feedback(
+            session=session,
+            turn_id=analysed_turn_id,
+            extracted_this_turn=extraction.evidence_items,
+            next_question=followup_question,
+            all_indicators_count=len(all_indicators),
+        )
+
+    # ── Internal helpers ──────────────────────────────────────────────────
+
+    def _build_feedback(
+        self,
+        session: InterviewSession,
+        turn_id: str,
+        extracted_this_turn: list[EvidenceItem],
+        next_question: str | None,
+        all_indicators_count: int,
+    ) -> TurnFeedback:
+        demonstrated_ids = [
+            ev.indicator_id for ev in session.evidence if ev.demonstrated
+        ]
+        all_ids = set()
+        if session.framework_id in self.packs:
+            pack = self.packs[session.framework_id]
+            all_ids = {ind.id for dim in pack.dimensions for ind in dim.indicators}
+        missing_ids = sorted(all_ids - set(demonstrated_ids))
+        confidence = round(
+            len(demonstrated_ids) / all_indicators_count if all_indicators_count > 0 else 0.0,
+            2,
+        )
+        return TurnFeedback(
+            session_id=session.session_id,
+            turn_id=turn_id,
+            status=session.status.value,
+            completion_reason=(
+                session.completion_reason.value if session.completion_reason else None
+            ),
+            is_complete=(session.status == SessionStatus.COMPLETE),
+            extracted_evidence=extracted_this_turn,
+            demonstrated_indicator_ids=demonstrated_ids,
+            missing_indicator_ids=missing_ids,
+            evidence_confidence=confidence,
+            next_question=next_question,
+            questions_asked=session.questions_asked,
+            question_budget=session.question_budget,
+        )
 
     def complete_interview(self, session_id: str) -> InterviewSession:
         session = self.store.get_session(session_id)
