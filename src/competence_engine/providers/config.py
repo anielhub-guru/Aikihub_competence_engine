@@ -4,6 +4,14 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    pass
+
+
 
 class ProviderConfigurationError(ValueError):
     """Raised when provider environment variables are missing or invalid."""

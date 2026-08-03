@@ -98,6 +98,7 @@ mypy src
 
 ## Documentation
 
+- [How the Engine Works](docs/HOW_IT_WORKS.md)
 - [Architecture Overview](docs/architecture.md)
 - [Repository Workflow](docs/REPOSITORY_WORKFLOW.md)
 - [Architecture Decision Records (ADRs)](docs/adr/)
