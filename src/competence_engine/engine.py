@@ -230,13 +230,20 @@ class CompetenceEngine:
             if ev.demonstrated:
                 demonstrated_map.setdefault(ev.indicator_id, []).append(ev)
 
+        # Build a flat indicator lookup: id -> Indicator object
+        indicator_lookup: dict[str, object] = {
+            ind.id: ind
+            for dim in pack.dimensions
+            for ind in dim.indicators
+        }
+
         dimension_evaluations: list[DimensionEvaluation] = []
         overall_score = 0.0
         total_indicators_count = sum(len(dim.indicators) for dim in pack.dimensions)
         total_demonstrated_count = len(demonstrated_map)
 
         for dim in pack.dimensions:
-            dim_eval = self._evaluate_dimension(dim, demonstrated_map)
+            dim_eval = self._evaluate_dimension(dim, demonstrated_map, indicator_lookup)
             dimension_evaluations.append(dim_eval)
             overall_score += dim.weight * dim_eval.score
 
@@ -246,7 +253,7 @@ class CompetenceEngine:
             2,
         )
 
-        coaching_summary = self._generate_coaching_summary(dimension_evaluations)
+        coaching_summary = self._generate_coaching_summary(dimension_evaluations, pack)
 
         return CompletedEvaluation(
             session_id=session.session_id,
@@ -300,6 +307,7 @@ class CompetenceEngine:
         self,
         dim: Dimension,
         demonstrated_map: dict[str, list[EvidenceItem]],
+        indicator_lookup: dict[str, object] | None = None,
     ) -> DimensionEvaluation:
         demonstrated_ids: list[str] = []
         missing_ids: list[str] = []
@@ -315,6 +323,9 @@ class CompetenceEngine:
             if ind.id in demonstrated_map:
                 demonstrated_ids.append(ind.id)
                 total_points += ind_weight
+                # Stamp human-readable description onto each evidence item
+                for ev in demonstrated_map[ind.id]:
+                    ev.indicator_description = ind.description
                 evidence_items.extend(demonstrated_map[ind.id])
             else:
                 missing_ids.append(ind.id)
@@ -336,7 +347,15 @@ class CompetenceEngine:
     def _generate_coaching_summary(
         self,
         dimensions: list[DimensionEvaluation],
+        pack: CompetencyPack | None = None,
     ) -> CoachingSummary:
+        # Build a lookup: indicator_id -> description, from the pack if available
+        indicator_desc: dict[str, str] = {}
+        if pack:
+            for dim in pack.dimensions:
+                for ind in dim.indicators:
+                    indicator_desc[ind.id] = ind.description
+
         # ── Key strength: highest weighted-score dimension with evidence quote ──
         scored = [d for d in dimensions if d.score > 0.0]
         sorted_by_score = sorted(scored, key=lambda d: d.weight * d.score, reverse=True)
@@ -366,8 +385,6 @@ class CompetenceEngine:
             )
 
         # ── Next improvement: dimension with highest weighted gap ──────────────
-        # Prioritise by: (weight × proportion missing), so a 45%-weighted dim
-        # with 2/2 missing outranks a 25%-weighted dim with 1/2 missing.
         def gap_priority(d: DimensionEvaluation) -> float:
             total = len(d.demonstrated_indicators) + len(d.missing_indicators)
             if total == 0:
@@ -378,22 +395,20 @@ class CompetenceEngine:
         improve_dim = sorted_by_gap[0] if sorted_by_gap and sorted_by_gap[0].missing_indicators else None
 
         if improve_dim:
-            # Describe what the missing indicators actually require
-            missing_descriptions = []
-            for dim in dimensions:
-                if dim.dimension_id == improve_dim.dimension_id:
-                    # We don't have access to the full pack here — describe by ID
-                    missing_descriptions = improve_dim.missing_indicators
-                    break
+            # Resolve indicator IDs to human-readable descriptions
+            missing_descriptions = [
+                indicator_desc.get(ind_id, ind_id)
+                for ind_id in improve_dim.missing_indicators
+            ]
+            missing_text = "; ".join(f'"{desc}"' for desc in missing_descriptions)
 
             next_improvement = (
                 f"Your biggest growth opportunity is *{improve_dim.name}* "
                 f"(currently {improve_dim.score:.0%}, weight {improve_dim.weight:.0%} of total score). "
-                f"The interview did not capture evidence for: "
-                f"{', '.join(missing_descriptions)}. "
-                f"In your next practice, aim to explicitly address "
-                f"{'that indicator' if len(missing_descriptions) == 1 else 'those indicators'} "
-                f"with a specific example and its measurable outcome."
+                f"The interview didn't capture evidence for: {missing_text}. "
+                f"In your next practice, aim to describe a specific example that shows "
+                f"{'that behaviour' if len(missing_descriptions) == 1 else 'those behaviours'} "
+                f"with a clear action you took and what resulted."
             )
         else:
             next_improvement = (

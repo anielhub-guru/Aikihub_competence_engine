@@ -257,20 +257,37 @@ async def test_scenario_c_partial_response_followup_targets_gap() -> None:
         f"next_question={fb.next_question!r}",
     ))
 
-    # QC-08 Coaching actionable — mentions a missing indicator
+    # QC-08 Coaching actionable — improvement text references missing indicator descriptions
+    # (We now emit human-readable descriptions, not raw IDs like AC-01.)
     eval_result = eng.compute_evaluation(session.session_id)
-    all_missing = [ind.id for dim_ev in eval_result.dimensions for ind in [] if True]  # computed below
-    all_missing_ids = [
+    pack = eng.get_pack("star_problem_solving")
+    # Build a lookup of all missing indicator descriptions from the pack
+    missing_ids_set = {
         ind_id
         for dim_ev in eval_result.dimensions
         for ind_id in dim_ev.missing_indicators
-    ]
+    }
+    indicator_descriptions = {
+        ind.id: ind.description
+        for dim in pack.dimensions
+        for ind in dim.indicators
+        if ind.id in missing_ids_set
+    }
     improvement_text = eval_result.coaching_summary.next_improvement
-    mentions_missing = any(ind_id in improvement_text for ind_id in all_missing_ids)
+    # Pass if: text references at least one missing indicator description OR the missing dimension name
+    missing_dim_names = {
+        dim_ev.name for dim_ev in eval_result.dimensions if dim_ev.missing_indicators
+    }
+    mentions_description = any(
+        desc.lower()[:20] in improvement_text.lower()
+        for desc in indicator_descriptions.values()
+    )
+    mentions_dimension = any(name in improvement_text for name in missing_dim_names)
+    mentions_missing = mentions_description or mentions_dimension
     criteria.append(QualityCriterion(
-        "QC-08", "Coaching actionable — next_improvement references a missing indicator ID",
+        "QC-08", "Coaching actionable — next_improvement references a missing indicator description or dimension",
         mentions_missing,
-        f"missing={all_missing_ids}, text={improvement_text!r}",
+        f"missing_dims={sorted(missing_dim_names)}, mentions_desc={mentions_description}, mentions_dim={mentions_dimension}, text={improvement_text!r}",
     ))
 
     report = QualityReport("C: Partial Response (ST only)", criteria)

@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 class EvidenceItem(BaseModel):
     indicator_id: str = Field(..., description="Target indicator ID (e.g., ST-01)")
+    indicator_description: str = Field("", description="Human-readable indicator description")
     source_turn_id: str = Field(..., description="ID of the participant turn where evidence was observed")
     quote: str = Field(..., description="Direct verbatim quote or close paraphrase from the response")
     explanation: str = Field(..., description="Explanation of how the quoted response demonstrates the indicator")
