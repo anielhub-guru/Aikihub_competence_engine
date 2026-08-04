@@ -18,7 +18,7 @@ The Aikihub Competence Engine provides an evidence-grounded adaptive interviewin
 
 ## System Boundaries
 
-- **Input:** Text transcripts (transcription and voice capture must happen in client applications).
+- **Input:** Text transcripts (transcription and voice capture happen in client applications).
 - **LLM Usage:** Strictly bounded to structured evidence extraction and natural follow-up wording. State transitions, question budgets, and score aggregations are deterministic.
 - **Provider Support:** Supports local Ollama, OpenAI, OpenRouter, Anthropic, custom OpenAI-compatible endpoints, and a deterministic fake provider for tests.
 
