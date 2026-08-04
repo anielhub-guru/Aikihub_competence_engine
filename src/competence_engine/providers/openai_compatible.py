@@ -70,15 +70,21 @@ class OpenAICompatibleProvider(StructuredChatProvider):
         raise_for_provider_status(response, self.provider_name)
         try:
             data = response.json()
+            if isinstance(data, dict) and "error" in data:
+                error_info = data["error"]
+                msg = error_info.get("message", str(error_info)) if isinstance(error_info, dict) else str(error_info)
+                raise ProviderError("upstream_error", f"{self.provider_name} returned error: {msg}")
             content = data["choices"][0]["message"]["content"]
             if isinstance(content, str):
-                return content
+                return content.strip()
             if isinstance(content, list):
                 return "".join(
                     str(part.get("text", ""))
                     for part in content
                     if isinstance(part, dict) and part.get("type") == "text"
-                )
+                ).strip()
+        except ProviderError:
+            raise
         except (KeyError, IndexError, TypeError, ValueError) as error:
             raise ProviderError(
                 "malformed_response",

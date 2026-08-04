@@ -117,7 +117,16 @@ class StructuredChatProvider(LLMProvider):
         current_turn: Turn,
         indicators: list[Indicator],
     ) -> ExtractionResult:
-        parsed = json.loads(raw_text)
+        clean_text = raw_text.strip()
+        if clean_text.startswith("```"):
+            lines = clean_text.splitlines()
+            if lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].startswith("```"):
+                lines = lines[:-1]
+            clean_text = "\n".join(lines).strip()
+
+        parsed = json.loads(clean_text)
         if not isinstance(parsed, dict) or not isinstance(parsed.get("evidence_items"), list):
             raise ValueError("evidence_items must be a list")
 
