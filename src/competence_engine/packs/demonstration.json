@@ -1,60 +1,60 @@
 {
   "id": "star_problem_solving",
-  "name": "STAR Problem Solving & Technical Communication",
-  "description": "Evaluates a participant's ability to communicate technical challenges, diagnostic choices, actions, and outcomes using the STAR framework.",
-  "opening_question": "Can you describe a challenging technical problem or incident you encountered recently, how you diagnosed it, and how you resolved it?",
+  "name": "Conversation Practice",
+  "description": "Evaluates how clearly and convincingly a person explains something from their own field out loud: the context, the substance and reasoning, and the outcome.",
+  "opening_question": "Tell me about something you've worked on or studied recently, and walk me through it.",
   "max_question_budget": 4,
   "dimensions": [
     {
       "id": "situation_task",
-      "name": "Situation & Task Framing",
+      "name": "Context & Goal",
       "weight": 0.25,
-      "description": "Clearly articulates the technical context, constraints, and objective.",
+      "description": "Sets the scene and makes clear what they were trying to achieve.",
       "indicators": [
         {
           "id": "ST-01",
-          "description": "Describes background situation and problem context clearly.",
+          "description": "Sets the scene: explains the background or context clearly enough for a newcomer to follow.",
           "required": true
         },
         {
           "id": "ST-02",
-          "description": "Explains individual responsibility or team objective.",
+          "description": "Makes clear their own role, goal, or what they were trying to achieve.",
           "required": true
         }
       ]
     },
     {
       "id": "action_execution",
-      "name": "Action & Systematic Diagnosis",
+      "name": "Substance & Reasoning",
       "weight": 0.45,
-      "description": "Explains concrete diagnostic steps, trade-offs evaluated, and specific actions taken.",
+      "description": "Gives concrete specifics and explains the reasoning behind them.",
       "indicators": [
         {
           "id": "AC-01",
-          "description": "Details specific technical investigation or troubleshooting steps.",
+          "description": "Gives concrete specifics: the steps, methods, or reasoning they actually used.",
           "required": true
         },
         {
           "id": "AC-02",
-          "description": "Explains rationale for chosen fix or resolution path.",
+          "description": "Explains why: the reasons behind their choices compared with the alternatives.",
           "required": true
         }
       ]
     },
     {
       "id": "result_reflection",
-      "name": "Result & Impact Reflection",
-      "weight": 0.30,
-      "description": "Quantifies outcomes, learnings, and preventive measures taken.",
+      "name": "Outcome & Reflection",
+      "weight": 0.3,
+      "description": "States where it ended up and what they took from it.",
       "indicators": [
         {
           "id": "RS-01",
-          "description": "States final outcome or resolution result clearly.",
+          "description": "States the outcome or conclusion clearly.",
           "required": true
         },
         {
           "id": "RS-02",
-          "description": "Reflects on key learnings or post-incident improvements.",
+          "description": "Reflects on what they learned or would do differently.",
           "required": false
         }
       ]

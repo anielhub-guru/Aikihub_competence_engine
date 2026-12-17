@@ -21,6 +21,16 @@ class CoachingSummary(BaseModel):
     next_improvement: str = Field(..., description="Single focused recommendation for next improvement")
 
 
+class AnswerReview(BaseModel):
+    """One question and answer, side by side with the coach's rating and a stronger example."""
+
+    question: str
+    answer: str
+    score: int | None = Field(None, ge=1, le=10)
+    tip: str | None = None
+    better_answer: str | None = None
+
+
 class CompletedEvaluation(BaseModel):
     session_id: str = Field(..., description="Interview session ID")
     framework_id: str = Field(..., description="Competency pack framework ID")
@@ -28,3 +38,4 @@ class CompletedEvaluation(BaseModel):
     evidence_confidence: float = Field(..., ge=0.0, le=1.0, description="Overall evidence-sufficiency confidence")
     dimensions: list[DimensionEvaluation] = Field(default_factory=list)
     coaching_summary: CoachingSummary = Field(...)
+    answers: list[AnswerReview] = Field(default_factory=list, description="Each answer next to a stronger example")

@@ -5,11 +5,25 @@ from abc import abstractmethod
 
 from pydantic import ValidationError
 
+from competence_engine.providers import coaching
 from competence_engine.providers.base import LLMProvider
 from competence_engine.providers.errors import ProviderError
 from competence_engine.schemas.evidence import EvidenceItem, ExtractionResult
 from competence_engine.schemas.framework import CompetencyPack, Indicator
 from competence_engine.schemas.interview import Turn
+
+
+def _normalise(text: str) -> str:
+    return " ".join("".join(c.lower() if c.isalnum() else " " for c in text).split())
+
+
+def _is_verbatim(quote: str, response_text: str) -> bool:
+    """Verbatim up to case, punctuation and spacing (speech transcripts vary in all three)."""
+    return quote in response_text or _normalise(quote) in _normalise(response_text)
+
+
+def _last_answer(turns: list[Turn]) -> str:
+    return next((t.response for t in reversed(turns) if t.response), "") or ""
 
 
 class StructuredChatProvider(LLMProvider):
@@ -85,31 +99,42 @@ class StructuredChatProvider(LLMProvider):
         pack: CompetencyPack,
         turns: list[Turn],
         target_indicator: Indicator,
+        context: str = "",
     ) -> str:
+        _, _, _, question = await self.generate_followup_with_tip(pack, turns, target_indicator, context)
+        return question
+
+    async def generate_followup_with_tip(
+        self,
+        pack: CompetencyPack,
+        turns: list[Turn],
+        target_indicator: Indicator,
+        context: str = "",
+    ) -> tuple[int | None, str | None, str | None, str]:
         del pack
-        transcript = "\n".join(
-            f"Q: {turn.question}\nA: {turn.response or '(no response)'}" for turn in turns
+        messages = coaching.followup_messages(turns, target_indicator, context)
+        score, tip, better, question = coaching.parse_reply(
+            await self._complete(messages, json_mode=False), _last_answer(turns)
         )
-        messages = [
-            {
-                "role": "system",
-                "content": (
-                    "Write one concise, empathetic, open-ended interview follow-up. "
-                    "Ask one question only and target the specified missing evidence."
-                ),
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"Transcript:\n{transcript}\n\nMissing evidence:\n"
-                    f"{target_indicator.id}: {target_indicator.description}"
-                ),
-            },
-        ]
-        question = (await self._complete(messages, json_mode=False)).strip().strip('"')
         if not question:
             raise ProviderError("empty_response", "The model returned an empty follow-up question.")
-        return question
+        return score, tip, better, question
+
+    async def generate_coaching_summary(
+        self, turns: list[Turn], context: str
+    ) -> tuple[str, str, int | None, str | None] | None:
+        return coaching.parse_summary(
+            await self._complete(coaching.summary_messages(turns, context), json_mode=False),
+            _last_answer(turns),
+        )
+
+    async def generate_opening(self, pack: CompetencyPack, context: str) -> str:
+        if not context.strip():
+            return pack.opening_question
+        question = (
+            await self._complete(coaching.opening_messages(context, pack), json_mode=False)
+        ).strip().strip('"')
+        return question or pack.opening_question
 
     def _parse_extraction(
         self,
@@ -142,8 +167,9 @@ class StructuredChatProvider(LLMProvider):
             demonstrated = raw_item.get("demonstrated") is True
             if indicator_id not in indicator_ids or not demonstrated:
                 continue
-            if not quote or quote not in response_text:
-                raise ValueError("evidence quote is not verbatim")
+            if not quote or not _is_verbatim(quote, response_text):
+                # A small model paraphrased. Ignore this one item instead of failing the whole answer.
+                continue
             item = EvidenceItem(
                 indicator_id=indicator_id,
                 source_turn_id=current_turn.turn_id,

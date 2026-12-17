@@ -4,6 +4,7 @@ import uuid
 
 from competence_engine.providers.base import LLMProvider
 from competence_engine.schemas.evaluation import (
+    AnswerReview,
     CoachingSummary,
     CompletedEvaluation,
     DimensionEvaluation,
@@ -18,6 +19,28 @@ from competence_engine.schemas.interview import (
 )
 from competence_engine.schemas.responses import TurnFeedback
 from competence_engine.storage.sqlite import SQLiteSessionStore
+
+
+_NON_ANSWER_PHRASES = (
+    "don't know", "dont know", "do not know", "no idea", "not sure", "nothing comes to mind",
+    "can't think", "cant think", "cannot think", "can't describe", "can't remember", "no comment",
+    "i have nothing", "skip", "pass", "next question", "move on",
+)
+
+
+def guard_score(answer: str, score: int | None) -> int | None:
+    """Hard limits on a model's rating so a non-answer can never score well.
+
+    "I don't know" and dodging score 1; very short answers can't beat 3; short ones can't beat 6."""
+    text = " ".join(answer.lower().replace("\u2019", "'").split())
+    words = len(text.split())
+    if words <= 25 and any(phrase in text for phrase in _NON_ANSWER_PHRASES):
+        return 1
+    if words < 8:
+        return min(score, 3) if score else 3
+    if words < 20 and score:
+        return min(score, 6)
+    return score
 
 
 class CompetenceEngine:
@@ -46,13 +69,22 @@ class CompetenceEngine:
         self,
         framework_id: str,
         participant_id: str = "anonymous",
+        context: str = "",
     ) -> InterviewSession:
         pack = self.get_pack(framework_id)
         session_id = str(uuid.uuid4())
+        context = context.strip()[:1000]
+
+        opening = pack.opening_question
+        if context:
+            try:
+                opening = (await self.provider.generate_opening(pack, context)).strip() or opening
+            except Exception:  # noqa: BLE001 - a model hiccup must never block the start
+                opening = pack.opening_question
 
         initial_turn = Turn(
             turn_id="turn_1",
-            question=pack.opening_question,
+            question=opening,
             response=None,
         )
 
@@ -67,6 +99,7 @@ class CompetenceEngine:
             turns=[initial_turn],
             evidence=[],
             completion_reason=None,
+            participant_context=context,
         )
 
         self.store.save_session(session)
@@ -150,9 +183,17 @@ class CompetenceEngine:
         target_indicator = self._select_target_indicator(
             pack, demonstrated_ids, missing_required, all_missing
         )
-        followup_question = await self.provider.generate_followup(
-            pack, session.turns, target_indicator
+        (
+            answer_score,
+            coaching_tip,
+            better_answer,
+            followup_question,
+        ) = await self.provider.generate_followup_with_tip(
+            pack, session.turns, target_indicator, session.participant_context
         )
+        current_turn.answer_score = guard_score(current_turn.response or "", answer_score)
+        current_turn.coaching_tip = coaching_tip
+        current_turn.better_answer = better_answer
 
         next_turn_id = f"turn_{len(session.turns) + 1}"
         next_turn = Turn(turn_id=next_turn_id, question=followup_question, response=None)
@@ -168,6 +209,9 @@ class CompetenceEngine:
             extracted_this_turn=extraction.evidence_items,
             next_question=followup_question,
             all_indicators_count=len(all_indicators),
+            coaching_tip=coaching_tip,
+            answer_score=current_turn.answer_score,
+            better_answer=better_answer,
         )
 
     # ── Internal helpers ──────────────────────────────────────────────────
@@ -179,6 +223,9 @@ class CompetenceEngine:
         extracted_this_turn: list[EvidenceItem],
         next_question: str | None,
         all_indicators_count: int,
+        coaching_tip: str | None = None,
+        answer_score: int | None = None,
+        better_answer: str | None = None,
     ) -> TurnFeedback:
         demonstrated_ids = [
             ev.indicator_id for ev in session.evidence if ev.demonstrated
@@ -205,6 +252,9 @@ class CompetenceEngine:
             missing_indicator_ids=missing_ids,
             evidence_confidence=confidence,
             next_question=next_question,
+            coaching_tip=coaching_tip,
+            answer_score=answer_score,
+            better_answer=better_answer,
             questions_asked=session.questions_asked,
             question_budget=session.question_budget,
         )
@@ -263,6 +313,62 @@ class CompetenceEngine:
             dimensions=dimension_evaluations,
             coaching_summary=coaching_summary,
         )
+
+    async def compute_evaluation_async(self, session_id: str) -> CompletedEvaluation:
+        """The evaluation with a model-written summary, every answer next to a stronger example, and an overall
+        score based on the per-answer ratings (falls back to the templated report if the model is unavailable)."""
+        evaluation = self.compute_evaluation(session_id)
+        session = self.store.get_session(session_id)
+        if not session:
+            return evaluation
+        answered = [t for t in session.turns if t.response]
+        if not answered:
+            return evaluation
+
+        # Hard limits first: a non-answer gets its low score even where the model never rated it.
+        for turn in answered:
+            if turn.answer_score is None:
+                turn.answer_score = guard_score(turn.response or "", None)
+
+        cached = session.coaching_summary
+        if cached:
+            evaluation.coaching_summary = CoachingSummary(
+                key_strength=cached["key_strength"], next_improvement=cached["next_improvement"]
+            )
+        else:
+            try:
+                summary = await self.provider.generate_coaching_summary(
+                    answered, session.participant_context
+                )
+            except Exception:  # noqa: BLE001 - the report must always load
+                summary = None
+            if summary:
+                strength, step, last_score, last_better = summary
+                last = answered[-1]
+                if last.answer_score is None and last_score:
+                    last.answer_score = guard_score(last.response or "", last_score)
+                if last.better_answer is None:
+                    last.better_answer = last_better
+                evaluation.coaching_summary = CoachingSummary(
+                    key_strength=strength, next_improvement=step
+                )
+                session.coaching_summary = evaluation.coaching_summary.model_dump()
+            self.store.save_session(session)
+
+        rated = [t.answer_score for t in answered if t.answer_score]
+        if rated:
+            evaluation.overall_score = round(min(max(sum(rated) / len(rated) / 10, 0.0), 1.0), 2)
+        evaluation.answers = [
+            AnswerReview(
+                question=t.question,
+                answer=t.response or "",
+                score=t.answer_score,
+                tip=t.coaching_tip,
+                better_answer=t.better_answer,
+            )
+            for t in answered
+        ]
+        return evaluation
 
     def _select_target_indicator(
         self,

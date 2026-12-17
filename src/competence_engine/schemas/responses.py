@@ -39,5 +39,12 @@ class TurnFeedback(BaseModel):
         None,
         description="Follow-up question targeting the highest-priority gap (None when complete)",
     )
+    answer_score: int | None = Field(
+        None, ge=1, le=10, description="Rating of the answer just given, 1-10 (None when not rated)"
+    )
+    better_answer: str | None = Field(None, description="Example of a stronger answer to the question just answered")
+    coaching_tip: str | None = Field(
+        None, description="One short suggestion for giving a stronger answer, based on the last answer"
+    )
     questions_asked: int = Field(..., description="Total questions asked including this turn")
     question_budget: int = Field(..., description="Maximum questions configured for the session")

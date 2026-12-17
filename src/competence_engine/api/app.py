@@ -37,6 +37,7 @@ engine.register_pack(demo_pack)
 class StartInterviewRequest(BaseModel):
     framework_id: str = Field(..., description="Framework ID")
     participant_id: str = Field("anonymous", description="Participant ID")
+    context: str = Field("", description="What the participant said about themselves and their goal")
 
 
 class SubmitResponseRequest(BaseModel):
@@ -72,6 +73,7 @@ async def start_interview(req: StartInterviewRequest) -> InterviewSession:
         return await engine.start_interview(
             framework_id=req.framework_id,
             participant_id=req.participant_id,
+            context=req.context,
         )
     except KeyError as e:
         raise HTTPException(
@@ -129,9 +131,9 @@ def complete_interview(session_id: str) -> InterviewSession:
 
 
 @app.get("/api/v1/interviews/{session_id}/evaluation", tags=["Evaluations"])
-def get_evaluation(session_id: str) -> CompletedEvaluation:
+async def get_evaluation(session_id: str) -> CompletedEvaluation:
     try:
-        return engine.compute_evaluation(session_id)
+        return await engine.compute_evaluation_async(session_id)
     except KeyError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -191,7 +191,9 @@ class DeterministicFakeProvider(LLMProvider):
         pack: CompetencyPack,
         turns: list[Turn],
         target_indicator: Indicator,
+        context: str = "",
     ) -> str:
+        del context
         # ── 1. Deflection detection ────────────────────────────────────────
         last_response = ""
         for turn in reversed(turns):

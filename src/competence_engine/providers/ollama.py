@@ -7,12 +7,21 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
+from competence_engine.providers import coaching
 from competence_engine.providers.base import LLMProvider
+from competence_engine.providers.errors import (
+    map_transport_error,
+    raise_for_provider_status,
+)
 from competence_engine.schemas.evidence import EvidenceItem, ExtractionResult
 from competence_engine.schemas.framework import CompetencyPack, Indicator
 from competence_engine.schemas.interview import Turn
 
 logger = logging.getLogger(__name__)
+
+
+def _last_answer(turns: list[Turn]) -> str:
+    return next((t.response for t in reversed(turns) if t.response), "") or ""
 
 
 class OllamaProvider(LLMProvider):
@@ -71,7 +80,7 @@ class OllamaProvider(LLMProvider):
             {"role": "user", "content": user_content},
         ]
 
-        raw_response = await self._call_ollama(messages, format_json=True)
+        raw_response = await self._call_ollama(messages, format_json=True, max_tokens=500)
         return self._parse_extraction_response(raw_response, current_turn.turn_id, all_indicators)
 
     async def generate_followup(
@@ -79,52 +88,65 @@ class OllamaProvider(LLMProvider):
         pack: CompetencyPack,
         turns: list[Turn],
         target_indicator: Indicator,
+        context: str = "",
     ) -> str:
-        system_prompt = (
-            "You are an empathetic developmental coach conducting an adaptive interview. "
-            "Formulate a clear, direct, open-ended follow-up question to probe for missing evidence.\n"
-            "Rules for the follow-up question:\n"
-            "1. Must be directly grounded in what the participant HAS actually stated in the transcript.\n"
-            "2. Do NOT refer to 'that approach' or 'your fix' unless the participant has already described their specific actions.\n"
-            "3. If the participant only described their task/goal, ask what specific actions they took first.\n"
-            "4. Ask only ONE focused, natural follow-up question."
+        _, _, _, question = await self.generate_followup_with_tip(pack, turns, target_indicator, context)
+        return question
+
+    async def generate_followup_with_tip(
+        self,
+        pack: CompetencyPack,
+        turns: list[Turn],
+        target_indicator: Indicator,
+        context: str = "",
+    ) -> tuple[int | None, str | None, str | None, str]:
+        del pack
+        messages = coaching.followup_messages(turns, target_indicator, context)
+        raw = await self._call_ollama(messages, format_json=False)
+        return coaching.parse_reply(raw, _last_answer(turns))
+
+    async def generate_coaching_summary(
+        self, turns: list[Turn], context: str
+    ) -> tuple[str, str, int | None, str | None] | None:
+        raw = await self._call_ollama(
+            coaching.summary_messages(turns, context), format_json=False, max_tokens=420
         )
+        return coaching.parse_summary(raw, _last_answer(turns))
 
-        transcript_text = "\n".join(
-            f"Q: {t.question}\nA: {t.response or '(no response)'}" for t in turns
-        )
+    async def generate_opening(self, pack: CompetencyPack, context: str) -> str:
+        if not context.strip():
+            return pack.opening_question
+        raw = await self._call_ollama(coaching.opening_messages(context, pack), format_json=False)
+        return raw.strip().strip('"') or pack.opening_question
 
-        user_content = (
-            f"Transcript history:\n{transcript_text}\n\n"
-            f"Target missing detail to probe:\n"
-            f"Indicator ID: {target_indicator.id}\n"
-            f"Detail required: {target_indicator.description}\n\n"
-            "Write the follow-up question:"
-        )
-
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content},
-        ]
-
-        question = await self._call_ollama(messages, format_json=False)
-        return question.strip().strip('"')
-
-    async def _call_ollama(self, messages: list[dict[str, str]], format_json: bool = False) -> str:
+    async def _call_ollama(
+        self,
+        messages: list[dict[str, str]],
+        format_json: bool = False,
+        max_tokens: int = 280,
+    ) -> str:
         url = f"{self.base_url}/api/chat"
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
             "stream": False,
+            # A spoken coach needs short answers, fast. Without these Ollama loads the model's full context
+            # window (65k tokens for some models: minutes on a laptop CPU) and lets thinking models ramble.
+            "think": False,
+            "keep_alive": "30m",
+            "options": {"num_ctx": 4096, "num_predict": max_tokens, "temperature": 0.6},
         }
         if format_json:
             payload["format"] = "json"
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(url, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            return str(data.get("message", {}).get("content", ""))
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(url, json=payload)
+        except httpx.HTTPError as error:
+            raise map_transport_error(error, "Ollama") from error
+        raise_for_provider_status(resp, "Ollama")
+        data = resp.json()
+        return str(data.get("message", {}).get("content", ""))
 
     def _parse_extraction_response(
         self,
