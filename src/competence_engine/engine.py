@@ -2,7 +2,8 @@
 
 import uuid
 
-from competence_engine.providers.base import LLMProvider
+from competence_engine.providers.base import LLMProvider, Review
+from competence_engine.providers.errors import ProviderError
 from competence_engine.schemas.evaluation import (
     AnswerReview,
     CoachingSummary,
@@ -14,11 +15,21 @@ from competence_engine.schemas.framework import CompetencyPack, Dimension, Indic
 from competence_engine.schemas.interview import (
     CompletionReason,
     InterviewSession,
+    PlanItem,
     SessionStatus,
     Turn,
 )
 from competence_engine.schemas.responses import TurnFeedback
 from competence_engine.storage.sqlite import SQLiteSessionStore
+
+
+# Domain questions come first: a drill adds a depth probe after only every other topic's opener.
+PROBE_EVERY = 4
+
+
+def probe_count(planned: int) -> int:
+    """How many depth probes a drill of `planned` written questions gets (after planned question 1, 5, 9...)."""
+    return sum(1 for asked in range(1, planned) if asked % PROBE_EVERY == 1)
 
 
 _NON_ANSWER_PHRASES = (
@@ -70,13 +81,25 @@ class CompetenceEngine:
         framework_id: str,
         participant_id: str = "anonymous",
         context: str = "",
+        questions: list[str] | None = None,
     ) -> InterviewSession:
+        """Start a session. A drill pack, or an explicit `questions` list (a retake of a past interview), asks a
+        written list of questions in order; otherwise every question follows from the last answer."""
         pack = self.get_pack(framework_id)
         session_id = str(uuid.uuid4())
-        context = context.strip()[:1000]
+        context = context.strip()[:3000]
+
+        plan: list[PlanItem] = []
+        if pack.mode == "drill" or questions:
+            plan = await self._make_plan(pack, context, questions)
+        # A fresh drill is mostly planned domain questions, with a few adaptive depth probes that follow what the
+        # person says; a retake asks only the planned questions so the scores stay comparable.
+        probes = bool(plan) and not questions
 
         opening = pack.opening_question
-        if context:
+        if plan:
+            opening = plan[0].question
+        elif context:
             try:
                 opening = (await self.provider.generate_opening(pack, context)).strip() or opening
             except Exception:  # noqa: BLE001 - a model hiccup must never block the start
@@ -86,6 +109,7 @@ class CompetenceEngine:
             turn_id="turn_1",
             question=opening,
             response=None,
+            covers=plan[0].covers if plan else [],
         )
 
         session = InterviewSession(
@@ -95,15 +119,36 @@ class CompetenceEngine:
             status=SessionStatus.ASK,
             current_turn=1,
             questions_asked=1,
-            question_budget=pack.max_question_budget,
+            question_budget=(len(plan) + (probe_count(len(plan)) if probes else 0)) or pack.max_question_budget,
             turns=[initial_turn],
             evidence=[],
             completion_reason=None,
             participant_context=context,
+            plan=plan,
+            probes=probes,
         )
 
         self.store.save_session(session)
         return session
+
+    async def _make_plan(
+        self, pack: CompetencyPack, context: str, questions: list[str] | None
+    ) -> list[PlanItem]:
+        """The drill's question list, written now. A retake keeps its questions even if the notes can't be written."""
+        fixed = [q.strip() for q in (questions or []) if q.strip()][:12]
+        try:
+            items = await self.provider.generate_plan(
+                context, len(fixed) or pack.max_question_budget, fixed or None
+            )
+        except ProviderError:
+            if not fixed:
+                raise
+            items = []
+        if fixed and not items:
+            items = [PlanItem(question=q) for q in fixed]
+        if not items:
+            raise ProviderError("malformed_response", "The model did not return a usable list of questions.")
+        return items
 
     async def submit_response(
         self,
@@ -134,6 +179,9 @@ class CompetenceEngine:
                 next_question=None,
                 all_indicators_count=sum(len(d.indicators) for d in pack.dimensions),
             )
+
+        if session.plan:
+            return await self._submit_planned(session, current_turn, analysed_turn_id)
 
         session.status = SessionStatus.ANALYZE
 
@@ -183,17 +231,11 @@ class CompetenceEngine:
         target_indicator = self._select_target_indicator(
             pack, demonstrated_ids, missing_required, all_missing
         )
-        (
-            answer_score,
-            coaching_tip,
-            better_answer,
-            followup_question,
-        ) = await self.provider.generate_followup_with_tip(
+        review = await self.provider.generate_followup_with_tip(
             pack, session.turns, target_indicator, session.participant_context
         )
-        current_turn.answer_score = guard_score(current_turn.response or "", answer_score)
-        current_turn.coaching_tip = coaching_tip
-        current_turn.better_answer = better_answer
+        followup_question = review.question
+        self._apply_review(current_turn, review)
 
         next_turn_id = f"turn_{len(session.turns) + 1}"
         next_turn = Turn(turn_id=next_turn_id, question=followup_question, response=None)
@@ -209,10 +251,61 @@ class CompetenceEngine:
             extracted_this_turn=extraction.evidence_items,
             next_question=followup_question,
             all_indicators_count=len(all_indicators),
-            coaching_tip=coaching_tip,
-            answer_score=current_turn.answer_score,
-            better_answer=better_answer,
+            turn=current_turn,
         )
+
+    async def _submit_planned(
+        self, session: InterviewSession, current_turn: Turn, analysed_turn_id: str
+    ) -> TurnFeedback:
+        """Drill: the next question is already written. The model only rates the answer, checks the facts and
+        teaches the key terms; evidence extraction is skipped."""
+        pack = self.get_pack(session.framework_id)
+        planned_asked = sum(1 for t in session.turns if not t.probe)
+        # Now and then, after a planned opener, probe how deep the answer goes (while planned questions remain),
+        # then carry on with the planned list.
+        probe = (
+            session.probes
+            and not current_turn.probe
+            and planned_asked % PROBE_EVERY == 1
+            and planned_asked < len(session.plan)
+        )
+        if not probe and planned_asked >= len(session.plan):
+            session.status = SessionStatus.COMPLETE
+            session.completion_reason = CompletionReason.QUESTION_BUDGET_EXHAUSTED
+            self.store.save_session(session)
+            return self._build_feedback(session, analysed_turn_id, [], None, 0)
+
+        planned = None if probe else session.plan[planned_asked]
+        review = await self.provider.generate_followup_with_tip(
+            pack,
+            session.turns,
+            None,
+            session.participant_context,
+            planned_next=planned.question if planned else None,
+            probe=probe,
+        )
+        self._apply_review(current_turn, review)
+        session.turns.append(
+            Turn(
+                turn_id=f"turn_{len(session.turns) + 1}",
+                question=planned.question if planned else review.question,
+                covers=planned.covers if planned else [],
+                probe=probe,
+            )
+        )
+        session.current_turn = len(session.turns)
+        session.questions_asked += 1
+        session.status = SessionStatus.ASK
+        self.store.save_session(session)
+        return self._build_feedback(session, analysed_turn_id, [], session.turns[-1].question, 0, turn=current_turn)
+
+    @staticmethod
+    def _apply_review(turn: Turn, review: Review) -> None:
+        turn.answer_score = guard_score(turn.response or "", review.score)
+        turn.coaching_tip = review.tip
+        turn.better_answer = review.better
+        turn.correct = review.correct
+        turn.terms = review.terms
 
     # ── Internal helpers ──────────────────────────────────────────────────
 
@@ -223,9 +316,7 @@ class CompetenceEngine:
         extracted_this_turn: list[EvidenceItem],
         next_question: str | None,
         all_indicators_count: int,
-        coaching_tip: str | None = None,
-        answer_score: int | None = None,
-        better_answer: str | None = None,
+        turn: Turn | None = None,
     ) -> TurnFeedback:
         demonstrated_ids = [
             ev.indicator_id for ev in session.evidence if ev.demonstrated
@@ -252,9 +343,11 @@ class CompetenceEngine:
             missing_indicator_ids=missing_ids,
             evidence_confidence=confidence,
             next_question=next_question,
-            coaching_tip=coaching_tip,
-            answer_score=answer_score,
-            better_answer=better_answer,
+            coaching_tip=turn.coaching_tip if turn else None,
+            answer_score=turn.answer_score if turn else None,
+            better_answer=turn.better_answer if turn else None,
+            correct=turn.correct if turn else None,
+            terms=turn.terms if turn else [],
             questions_asked=session.questions_asked,
             question_budget=session.question_budget,
         )
@@ -275,6 +368,20 @@ class CompetenceEngine:
             raise KeyError(f"Interview session '{session_id}' not found.")
 
         pack = self.get_pack(session.framework_id)
+        if session.plan:
+            # A drill is rated answer by answer: no evidence dimensions to show.
+            return CompletedEvaluation(
+                session_id=session.session_id,
+                framework_id=session.framework_id,
+                overall_score=0.0,
+                evidence_confidence=1.0,
+                dimensions=[],
+                coaching_summary=CoachingSummary(
+                    key_strength=f"You worked through {sum(1 for t in session.turns if t.response)} question(s).",
+                    next_improvement="Read the stronger answers and key terms below, then retake this interview "
+                    "to see how much you improve.",
+                ),
+            )
         demonstrated_map: dict[str, list[EvidenceItem]] = {}
         for ev in session.evidence:
             if ev.demonstrated:
@@ -343,14 +450,17 @@ class CompetenceEngine:
             except Exception:  # noqa: BLE001 - the report must always load
                 summary = None
             if summary:
-                strength, step, last_score, last_better = summary
                 last = answered[-1]
-                if last.answer_score is None and last_score:
-                    last.answer_score = guard_score(last.response or "", last_score)
+                if last.answer_score is None and summary.score:
+                    last.answer_score = guard_score(last.response or "", summary.score)
                 if last.better_answer is None:
-                    last.better_answer = last_better
+                    last.better_answer = summary.better
+                if last.correct is None:
+                    last.correct = summary.correct
+                if not last.terms:
+                    last.terms = summary.terms
                 evaluation.coaching_summary = CoachingSummary(
-                    key_strength=strength, next_improvement=step
+                    key_strength=summary.strength, next_improvement=summary.step
                 )
                 session.coaching_summary = evaluation.coaching_summary.model_dump()
             self.store.save_session(session)
@@ -365,6 +475,9 @@ class CompetenceEngine:
                 score=t.answer_score,
                 tip=t.coaching_tip,
                 better_answer=t.better_answer,
+                correct=t.correct,
+                terms=t.terms,
+                probe=t.probe,
             )
             for t in answered
         ]

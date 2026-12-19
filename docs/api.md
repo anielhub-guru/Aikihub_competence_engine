@@ -282,3 +282,15 @@ Calculates and returns the deterministic evidence-grounded evaluation for a comp
   }
 }
 ```
+
+## Screening drill, fact checks and retakes
+
+- **Drill pack.** `framework_id: "screening_drill"` writes the questions when the session starts, from `context`
+  (a role or a pasted job description): 8 planned domain questions plus 2 adaptive depth probes that follow what the
+  person just said (`turns[].probe`). Each planned question carries private notes on what a good answer covers
+  (`turns[].covers`), used by the judge and never shown as "the answer". The report has no evidence dimensions.
+- **Retake.** `POST /api/v1/interviews` accepts `questions: [..]`: the engine asks exactly these, in order, with no
+  probes, so scores are comparable between attempts.
+- **Fact check and key terms.** Turn feedback and `answers[]` in the evaluation include `correct`
+  (`yes` | `no` | `unsure`; only a confident `no` caps the rating at 4) and `terms`
+  (`[{term, definition}]`, one-line plain definitions of the concepts the question is about).

@@ -8,14 +8,14 @@ import httpx
 from pydantic import ValidationError
 
 from competence_engine.providers import coaching
-from competence_engine.providers.base import LLMProvider
+from competence_engine.providers.base import LLMProvider, Review, Summary
 from competence_engine.providers.errors import (
     map_transport_error,
     raise_for_provider_status,
 )
 from competence_engine.schemas.evidence import EvidenceItem, ExtractionResult
 from competence_engine.schemas.framework import CompetencyPack, Indicator
-from competence_engine.schemas.interview import Turn
+from competence_engine.schemas.interview import PlanItem, Turn
 
 logger = logging.getLogger(__name__)
 
@@ -90,28 +90,35 @@ class OllamaProvider(LLMProvider):
         target_indicator: Indicator,
         context: str = "",
     ) -> str:
-        _, _, _, question = await self.generate_followup_with_tip(pack, turns, target_indicator, context)
-        return question
+        return (await self.generate_followup_with_tip(pack, turns, target_indicator, context)).question
 
     async def generate_followup_with_tip(
         self,
         pack: CompetencyPack,
         turns: list[Turn],
-        target_indicator: Indicator,
+        target_indicator: Indicator | None,
         context: str = "",
-    ) -> tuple[int | None, str | None, str | None, str]:
+        planned_next: str | None = None,
+        probe: bool = False,
+    ) -> Review:
         del pack
-        messages = coaching.followup_messages(turns, target_indicator, context)
-        raw = await self._call_ollama(messages, format_json=False)
-        return coaching.parse_reply(raw, _last_answer(turns))
+        messages = coaching.followup_messages(turns, target_indicator, context, planned_next, probe)
+        raw = await self._call_ollama(messages, format_json=False, max_tokens=420)
+        return coaching.parse_review(raw, _last_answer(turns))
 
-    async def generate_coaching_summary(
-        self, turns: list[Turn], context: str
-    ) -> tuple[str, str, int | None, str | None] | None:
+    async def generate_coaching_summary(self, turns: list[Turn], context: str) -> Summary | None:
         raw = await self._call_ollama(
-            coaching.summary_messages(turns, context), format_json=False, max_tokens=420
+            coaching.summary_messages(turns, context), format_json=False, max_tokens=520
         )
         return coaching.parse_summary(raw, _last_answer(turns))
+
+    async def generate_plan(
+        self, context: str, count: int, questions: list[str] | None = None
+    ) -> list[PlanItem]:
+        raw = await self._call_ollama(
+            coaching.plan_messages(context, count, questions), format_json=False, max_tokens=900
+        )
+        return coaching.parse_plan(raw, count, questions)
 
     async def generate_opening(self, pack: CompetencyPack, context: str) -> str:
         if not context.strip():

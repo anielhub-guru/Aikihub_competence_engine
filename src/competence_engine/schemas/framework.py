@@ -1,7 +1,7 @@
 """Pydantic schemas for Competency Packs, Dimensions, and Indicators."""
 
 import math
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -32,6 +32,11 @@ class CompetencyPack(BaseModel):
     name: str = Field(..., description="Human-readable pack title")
     description: str = Field(..., description="High-level competency pack description")
     opening_question: str = Field(..., description="Configured initial question to start the interview")
+    mode: Literal["freeflow", "drill"] = Field(
+        "freeflow",
+        description="freeflow: every question follows from the last answer. "
+        "drill: a question list is written when the session starts and asked in order.",
+    )
     max_question_budget: int = Field(4, ge=1, le=10, description="Maximum turns/questions allowed")
     dimensions: list[Dimension] = Field(..., min_length=1, description="Dimensions defining this competency")
 

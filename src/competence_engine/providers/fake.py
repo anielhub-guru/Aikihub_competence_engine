@@ -3,7 +3,7 @@
 from competence_engine.providers.base import LLMProvider
 from competence_engine.schemas.evidence import EvidenceItem, ExtractionResult
 from competence_engine.schemas.framework import CompetencyPack, Indicator
-from competence_engine.schemas.interview import Turn
+from competence_engine.schemas.interview import PlanItem, Turn
 
 # Maps every indicator ID to: (keywords, default follow-up question)
 #
@@ -238,3 +238,14 @@ class DeterministicFakeProvider(LLMProvider):
 
         # ── 4. Final fallback ──────────────────────────────────────────────
         return f"Could you tell me more about {target_indicator.description.lower()}?"
+
+    async def generate_plan(
+        self, context: str, count: int, questions: list[str] | None = None
+    ) -> list[PlanItem]:
+        if questions:
+            return [PlanItem(question=q, covers=[f"note {i}"]) for i, q in enumerate(questions, 1)]
+        subject = context.strip().split(".")[0] or "your field"
+        return [
+            PlanItem(question=f"Question {i} about {subject}?", covers=[f"point {i}a", f"point {i}b"])
+            for i in range(1, count + 1)
+        ]

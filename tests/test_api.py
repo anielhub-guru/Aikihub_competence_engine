@@ -95,3 +95,19 @@ def test_full_api_interview_flow() -> None:
     eval_data = eval_resp.json()
     assert eval_data["overall_score"] > 0.8
     assert "coaching_summary" in eval_data
+
+
+def test_drill_and_retake_over_http() -> None:
+    drill = client.post("/api/v1/interviews", json={"framework_id": "screening_drill", "context": "Chef."})
+    assert drill.status_code == 201
+    assert len(drill.json()["plan"]) == 8
+
+    retake = client.post(
+        "/api/v1/interviews",
+        json={"framework_id": "screening_drill", "context": "Chef.", "questions": ["First?", "Second?"]},
+    )
+    body = retake.json()
+    assert [item["question"] for item in body["plan"]] == ["First?", "Second?"]
+    reply = client.post(f"/api/v1/interviews/{body['session_id']}/responses", json={"text": "a reasonably long answer here"})
+    assert reply.json()["next_question"] == "Second?"
+    assert reply.json()["terms"] == [] and reply.json()["correct"] is None

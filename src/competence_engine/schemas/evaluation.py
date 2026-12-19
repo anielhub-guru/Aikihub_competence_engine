@@ -3,6 +3,7 @@
 from pydantic import BaseModel, Field
 
 from competence_engine.schemas.evidence import EvidenceItem
+from competence_engine.schemas.interview import Term
 
 
 class DimensionEvaluation(BaseModel):
@@ -29,6 +30,9 @@ class AnswerReview(BaseModel):
     score: int | None = Field(None, ge=1, le=10)
     tip: str | None = None
     better_answer: str | None = None
+    correct: str | None = None
+    terms: list[Term] = Field(default_factory=list)
+    probe: bool = False
 
 
 class CompletedEvaluation(BaseModel):

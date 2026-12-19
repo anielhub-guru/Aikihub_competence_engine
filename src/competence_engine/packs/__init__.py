@@ -13,4 +13,9 @@ def get_demonstration_pack() -> CompetencyPack:
     return CompetencyPack.model_validate(data)
 
 
-__all__ = ["get_demonstration_pack"]
+def get_drill_pack() -> CompetencyPack:
+    with open(Path(__file__).parent / "drill.json", encoding="utf-8") as f:
+        return CompetencyPack.model_validate(json.load(f))
+
+
+__all__ = ["get_demonstration_pack", "get_drill_pack"]

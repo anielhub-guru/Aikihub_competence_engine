@@ -1,0 +1,19 @@
+{
+  "id": "screening_drill",
+  "name": "Screening Drill",
+  "description": "A screening-style interview: concept checks, scenarios with a twist, fundamentals and one real experience, written fresh from the person's role or job description.",
+  "opening_question": "Tell me about a recent piece of work in your field and walk me through your thinking.",
+  "mode": "drill",
+  "max_question_budget": 8,
+  "dimensions": [
+    {
+      "id": "answer_quality",
+      "name": "Answer quality",
+      "weight": 1.0,
+      "description": "Correct, direct, specific and reasoned answers. Rated per answer, not by evidence indicators.",
+      "indicators": [
+        {"id": "DR-01", "description": "Answers the question asked, correctly and with reasons.", "required": true}
+      ]
+    }
+  ]
+}

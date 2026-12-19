@@ -6,8 +6,9 @@ themselves, and every turn carries one short tip for giving a better answer.
 
 import re
 
+from competence_engine.providers.base import Review, Summary
 from competence_engine.schemas.framework import CompetencyPack, Indicator
-from competence_engine.schemas.interview import Turn
+from competence_engine.schemas.interview import PlanItem, Term, Turn
 
 OPENING_SYSTEM = (
     "You are a warm, sharp conversation coach running a spoken practice session. The person has told you "
@@ -19,30 +20,78 @@ OPENING_SYSTEM = (
     "4. Output only the question."
 )
 
-FOLLOWUP_SYSTEM = (
+_FOLLOWUP_HEAD = (
     "You are a warm, sharp conversation coach running a spoken practice session. You listen closely to the "
     "person and help them give better answers.\n"
-    "Reply in EXACTLY this format, eight lines:\n"
+    "Reply in EXACTLY this format, ten lines:\n"
     "ON_TOPIC: <yes or no: did their LAST answer actually address the question asked?>\n"
     "SPECIFIC: <yes or no: concrete details, names, numbers or steps, not generalities?>\n"
     "REASONED: <yes or no: did they explain WHY, the logic behind it?>\n"
     "EXAMPLE: <yes or no: did they give a real example or evidence?>\n"
+    "CORRECT: <yes, no or unsure: are the facts and claims in their last answer right?>\n"
     "TIP: <one short sentence of specific advice that would make their last answer stronger>\n"
     "BETTER: <a model answer to the question they were just asked, in the first person, 1-3 sentences, in "
     "their own field, showing what a strong answer sounds like>\n"
+    "TERMS: <1-3 key terms the question is about, each as: term = one-line plain definition, separated by "
+    "semicolons>\n"
     "QUESTION: <one natural spoken follow-up question>\n"
     "Rules:\n"
-    "1. The QUESTION must build on a specific detail in their LAST answer, in their own subject and words.\n"
+)
+
+_FOLLOWUP_COMMON = (
+    "{n}. The TIP is about how they answered (structure, concrete example, reasoning, result, clarity), "
+    "and refers to what they actually said. If they steered toward their own strength without answering the "
+    "question asked, the TIP is: answer the question in one sentence first, then bridge to the strength.\n"
+    "{n1}. Keep the QUESTION under 30 words, as if speaking. No preamble, no indicator names or IDs.\n"
+    "{n2}. Be a strict judge for the four yes/no lines: answer \"yes\" only when it is clearly true. Most spoken "
+    "answers are not specific, not reasoned and have no example. If they said they don't know, couldn't think "
+    "of anything, or dodged the question, all four are \"no\", CORRECT is \"unsure\", the TIP says how to handle "
+    "not knowing (say what they do know, reason it out loud, or name the first step), and BETTER shows exactly "
+    "that.\n"
+    "{n3}. CORRECT is \"no\" ONLY when you are confident something they said is factually wrong (use the private "
+    "notes below if given). If you cannot tell, or they made no factual claim, it is \"unsure\". When it is \"no\" "
+    "or they did not know, BETTER must state the correct fact plainly, and TERMS must define the concept they "
+    "missed. TERMS are plain definitions of the ideas the question is about, never about the person."
+)
+
+FOLLOWUP_SYSTEM = (
+    _FOLLOWUP_HEAD
+    + "1. The QUESTION must build on a specific detail in their LAST answer, in their own subject and words.\n"
     "2. Never repeat or rephrase a question already asked. Never fall back to generic wording.\n"
     "3. Gently steer toward the missing area named below, but express it in terms of THEIR field, "
     "not as a generic workplace or IT scenario.\n"
-    "4. The TIP is about how they answered (structure, concrete example, reasoning, result, clarity), "
-    "and refers to what they actually said.\n"
-    "5. Keep the QUESTION under 30 words, as if speaking. No preamble, no indicator names or IDs.\n"
-    "6. Be a strict judge for the four yes/no lines: answer \"yes\" only when it is clearly true. Most spoken "
-    "answers are not specific, not reasoned and have no example. If they said they don't know, couldn't think "
-    "of anything, or dodged the question, all four are \"no\", the TIP says how to handle not knowing (say what "
-    "they do know, reason it out loud, or name the first step), and BETTER shows exactly that."
+    + _FOLLOWUP_COMMON.format(n=4, n1=5, n2=6, n3=7)
+)
+
+# Drill: the questions were written when the session started. The model only rates, teaches and passes the
+# planned question through; it never invents the next question.
+DRILL_SYSTEM = (
+    _FOLLOWUP_HEAD
+    + "1. QUESTION must be the next planned question given below, copied word for word.\n"
+    + _FOLLOWUP_COMMON.format(n=2, n1=3, n2=4, n3=5)
+)
+
+PLAN_SYSTEM = (
+    "You write the question list for a spoken screening-interview practice session. You are given what the "
+    "person said about themselves, possibly with a job description.\n"
+    "Write {count} questions as {topics} topics. Each topic is an opener followed by a harder follow-up that adds "
+    "a twist: a constraint, a concrete number, or a trap with a hidden flaw.\n"
+    "Mix the topics: explain a concept to a non-expert, a scenario with a flaw to spot, a short fundamentals check "
+    "from the job's field, and one real experience (\"tell me about a time...\").\n"
+    "Every question is one or two spoken sentences, concrete, in the person's own field and the job's "
+    "requirements. A question never contains its own answer.\n"
+    "After each question write a COVERS line: 2-3 short points a good answer includes, separated by semicolons. "
+    "These are private notes for the judge: only things you are certain are true.\n"
+    "Format exactly, nothing else:\n"
+    "Q1: <question>\nCOVERS: <point>; <point>\nQ2: <question>\nCOVERS: <point>; <point>"
+)
+
+PLAN_FIXED_SYSTEM = (
+    "You write private judge notes for a spoken screening-interview practice session. The questions are fixed.\n"
+    "For each question, copy it exactly, then write a COVERS line: 2-3 short points a good answer includes, "
+    "separated by semicolons. Only things you are certain are true.\n"
+    "Format exactly, nothing else:\n"
+    "Q1: <the question>\nCOVERS: <point>; <point>\nQ2: <the question>\nCOVERS: <point>; <point>"
 )
 
 
@@ -60,26 +109,66 @@ def opening_messages(context: str, pack: CompetencyPack) -> list[dict[str, str]]
     ]
 
 
+def _covers_block(turn: Turn | None) -> str:
+    if turn is None or not turn.covers:
+        return ""
+    points = "; ".join(turn.covers)
+    return (
+        "Private notes on what a good answer to the question they just answered covers (to judge CORRECT and "
+        f"write BETTER; never read them out as a list): {points}\n\n"
+    )
+
+
 def followup_messages(
-    turns: list[Turn], target: Indicator, context: str
+    turns: list[Turn],
+    target: Indicator | None,
+    context: str,
+    planned_next: str | None = None,
+    probe: bool = False,
 ) -> list[dict[str, str]]:
     transcript = "\n".join(
         f"Coach: {t.question}\nPerson: {t.response or '(no answer)'}" for t in turns
     )
     asked = "\n".join(f"- {t.question}" for t in turns)
     about = context.strip() or "(they did not say)"
+    if planned_next:
+        steer = f"Next planned question (copy it word for word as QUESTION): {planned_next}\n\n"
+    elif probe:
+        steer = (
+            "Depth probe: write ONE question that follows a specific claim or area they just raised and tests how "
+            "deep their knowledge goes: the mechanism, a number, a failure case or a trade-off. Stay inside the "
+            "subject of the question they just answered; if they bridged to a strength outside it, ask how that "
+            "strength applies to that question.\n\n"
+        )
+    else:
+        steer = f"Missing area to steer toward: {target.description if target else '(none)'}\n\n"
     return [
-        {"role": "system", "content": FOLLOWUP_SYSTEM},
+        {"role": "system", "content": DRILL_SYSTEM if planned_next else FOLLOWUP_SYSTEM},
         {
             "role": "user",
             "content": (
                 f"About the person: {about}\n\n"
                 f"Conversation so far:\n{transcript}\n\n"
                 f"Questions already asked (do not repeat):\n{asked}\n\n"
-                f"Missing area to steer toward: {target.description}\n\n"
-                "Now write the four checks, TIP, BETTER and QUESTION:"
+                f"{_covers_block(turns[-1] if turns else None)}"
+                f"{steer}"
+                "Now write the four checks, CORRECT, TIP, BETTER, TERMS and QUESTION:"
             ),
         },
+    ]
+
+
+def plan_messages(context: str, count: int, questions: list[str] | None = None) -> list[dict[str, str]]:
+    about = context.strip()[:3000] or "(they did not say; use broadly useful professional questions)"
+    if questions:
+        listed = "\n".join(f"Q{i}: {q}" for i, q in enumerate(questions, 1))
+        return [
+            {"role": "system", "content": PLAN_FIXED_SYSTEM},
+            {"role": "user", "content": f"About the person: {about}\n\nThe questions:\n{listed}\n\nWrite the notes:"},
+        ]
+    return [
+        {"role": "system", "content": PLAN_SYSTEM.format(count=count, topics=max(count // 2, 1))},
+        {"role": "user", "content": f"About the person: {about}\n\nWrite the {count} questions:"},
     ]
 
 
@@ -87,14 +176,41 @@ _FLAG_RE = {
     name: re.compile(rf"(?i)\b{name}\s*[:\-]\s*\**\s*(yes|no)\b")
     for name in ("on_topic", "specific", "reasoned", "example")
 }
+_CORRECT_RE = re.compile(r"(?i)\bcorrect\s*[:\-]\s*\**\s*(yes|no|unsure)\b")
 _SCORE_RE = re.compile(r"(?i)\bscore\s*[:\-]\s*\**\s*(\d{1,2})")
 _QUESTION_RE = re.compile(r"(?is)\bquestion\s*[:\-]\s*(.+)$")
-_TIP_RE = re.compile(r"(?is)\btip\s*[:\-]\s*(.+?)(?=\n\s*\**\s*(?:better|question)\s*[:\-]|\Z)")
-_BETTER_RE = re.compile(r"(?is)\bbetter\s*[:\-]\s*(.+?)(?=\n\s*\**\s*question\s*[:\-]|\Z)")
+_TIP_RE = re.compile(r"(?is)\btip\s*[:\-]\s*(.+?)(?=\n\s*\**\s*(?:better|terms|question)\s*[:\-]|\Z)")
+_BETTER_RE = re.compile(r"(?is)\bbetter\s*[:\-]\s*(.+?)(?=\n\s*\**\s*(?:terms|question)\s*[:\-]|\Z)")
+_TERMS_RE = re.compile(r"(?is)\bterms\s*[:\-]\s*(.+?)(?=\n\s*\**\s*question\s*[:\-]|\Z)")
+
+# A confident "that's wrong" caps the rating: a polished wrong answer must not look good.
+WRONG_ANSWER_CAP = 4
 
 
 def _clean(text: str) -> str:
     return text.strip().strip("*").strip().strip('"“”').strip()
+
+
+_TERM_SPLIT_RE = re.compile(r"^\**([^=:–—]{2,48}?)\**\s*(?:=|:|—|–|\s-\s)\s*(.+)$")
+_BULLET_RE = re.compile(r"^\s*(?:[-•*]|\d+[.)])\s+")
+
+
+def parse_terms(text: str | None, limit: int = 3) -> list[Term]:
+    """"peeking = stopping a test the first time it looks significant; leakage = ..." -> [Term, ...]."""
+    terms: list[Term] = []
+    seen: set[str] = set()
+    for part in re.split(r"[;\n]", text or ""):
+        match = _TERM_SPLIT_RE.match(_BULLET_RE.sub("", part).strip())
+        if not match:
+            continue
+        term, definition = _clean(match.group(1)), _clean(match.group(2))
+        if not term or len(definition) < 8 or term.lower() in seen:
+            continue
+        seen.add(term.lower())
+        terms.append(Term(term=term, definition=definition[:240]))
+        if len(terms) == limit:
+            break
+    return terms
 
 
 def score_from_checks(text: str, words: int) -> int | None:
@@ -116,14 +232,23 @@ def score_from_checks(text: str, words: int) -> int | None:
     )
 
 
-def parse_reply(raw: str, answer: str = "") -> tuple[int | None, str | None, str | None, str]:
-    """Split "SCORE … TIP … BETTER … QUESTION …" into (score, tip, better answer, question).
+def _correct_flag(text: str) -> str | None:
+    match = _CORRECT_RE.search(text)
+    return match.group(1).lower() if match else None
+
+
+def _apply_correctness(score: int | None, correct: str | None) -> int | None:
+    return min(score, WRONG_ANSWER_CAP) if score and correct == "no" else score
+
+
+def parse_review(raw: str, answer: str = "") -> Review:
+    """Split "ON_TOPIC … CORRECT … TIP … BETTER … TERMS … QUESTION …" into a Review.
 
     If the model ignored the format, the whole reply is the question."""
     text = raw.strip()
     question_match = _QUESTION_RE.search(text)
     if not question_match:
-        return None, None, None, _clean(text)
+        return Review(question=_clean(text))
     question = _clean(question_match.group(1))
     head = text[: question_match.start()]
     score = score_from_checks(head, len(answer.split()))
@@ -131,16 +256,18 @@ def parse_reply(raw: str, answer: str = "") -> tuple[int | None, str | None, str
         score_match = _SCORE_RE.search(head)
         # A bare model number is unreliable (small models say 8 to everything): never trust it above 6.
         score = min(max(int(score_match.group(1)), 1), 6) if score_match else None
+    correct = _correct_flag(head)
     tip_match = _TIP_RE.search(head + "\nQUESTION:")
-    tip = _clean(tip_match.group(1)) if tip_match else None
     better_match = _BETTER_RE.search(head + "\nQUESTION:")
-    better = _clean(better_match.group(1)) if better_match else None
-    return score, (tip or None), (better or None), question
-
-
-def parse_tip_and_question(raw: str) -> tuple[str | None, str]:
-    _, tip, _, question = parse_reply(raw)
-    return tip, question
+    terms_match = _TERMS_RE.search(head + "\nQUESTION:")
+    return Review(
+        question=question,
+        score=_apply_correctness(score, correct),
+        tip=(_clean(tip_match.group(1)) if tip_match else None) or None,
+        better=(_clean(better_match.group(1)) if better_match else None) or None,
+        correct=correct,
+        terms=parse_terms(terms_match.group(1)) if terms_match else [],
+    )
 
 
 SUMMARY_SYSTEM = (
@@ -148,13 +275,17 @@ SUMMARY_SYSTEM = (
     "Speak directly to the person (\"you\"). Use their field and their own words; never mention frameworks, "
     "indicators, STAR, technical incidents or troubleshooting unless that is genuinely their field.\n"
     "Be honest: if they mostly said they didn't know or gave vague answers, say so kindly and do NOT invent "
-    "strengths; name the one real positive if there is one.\n"
+    "strengths; name the one real positive if there is one. If an answer got a fact wrong, say which fact and "
+    "give the correct one.\n"
     "Reply in EXACTLY this format:\n"
     "STRENGTH: <2-3 sentences on what they did well, quoting a short phrase they actually said>\n"
     "NEXT STEP: <2-3 sentences: the single most useful change, with a concrete example of how they could say it "
     "better in their own field>\n"
     "LAST CHECKS: <four words, yes or no, comma-separated, for their FINAL answer: addressed the question, "
     "was specific, explained why, gave an example. Be strict: most answers are no, no, no, no>\n"
+    "LAST CORRECT: <yes, no or unsure: are the facts in their FINAL answer right? \"no\" only if you are confident>\n"
+    "LAST TERMS: <1-3 key terms the final question is about, each as: term = one-line plain definition, separated "
+    "by semicolons>\n"
     "LAST BETTER: <a model answer to the final question, first person, 1-3 sentences, in their field>"
 )
 
@@ -171,7 +302,9 @@ def summary_messages(turns: list[Turn], context: str) -> list[dict[str, str]]:
             "role": "user",
             "content": (
                 f"About the person: {context.strip() or '(they did not say)'}\n\n"
-                f"Session:\n{transcript}\n\nWrite the STRENGTH and NEXT STEP:"
+                f"Session:\n{transcript}\n\n"
+                f"{_covers_block(turns[-1] if turns else None)}"
+                "Write the STRENGTH and NEXT STEP:"
             ),
         },
     ]
@@ -179,14 +312,16 @@ def summary_messages(turns: list[Turn], context: str) -> list[dict[str, str]]:
 
 _NEXT_RE = re.compile(r"(?is)\bnext\s*step\s*[:\-]\s*(.+?)(?=\n\s*\**\s*last\s*checks\s*[:\-]|\Z)")
 _LAST_CHECKS_RE = re.compile(r"(?i)\blast\s*checks\s*[:\-]\s*\**\s*((?:yes|no)\s*,\s*(?:yes|no)\s*,\s*(?:yes|no)\s*,\s*(?:yes|no))")
+_LAST_CORRECT_RE = re.compile(r"(?i)\blast\s*correct\s*[:\-]\s*\**\s*(yes|no|unsure)\b")
+_LAST_TERMS_RE = re.compile(r"(?is)\blast\s*terms\s*[:\-]\s*(.+?)(?=\n\s*\**\s*last\s*better\s*[:\-]|\Z)")
 _LAST_BETTER_RE = re.compile(r"(?is)\blast\s*better\s*[:\-]\s*(.+)$")
 
 
 _STRENGTH_RE = re.compile(r"(?is)\bstrength\s*[:\-]\s*(.+?)(?=\n\s*\**\s*next\s*step\s*[:\-]|\Z)")
 
 
-def parse_summary(raw: str, last_answer: str = "") -> tuple[str, str, int | None, str | None] | None:
-    """(strength, next step, rating of the final answer, model answer to the final question)."""
+def parse_summary(raw: str, last_answer: str = "") -> Summary | None:
+    """The end-of-session feedback; score, model answer, fact check and terms are about the final answer."""
     strength, step = _STRENGTH_RE.search(raw), _NEXT_RE.search(raw)
     if not strength or not step:
         return None
@@ -195,6 +330,9 @@ def parse_summary(raw: str, last_answer: str = "") -> tuple[str, str, int | None
         return None
     checks_m = _LAST_CHECKS_RE.search(raw)
     better_m = _LAST_BETTER_RE.search(raw)
+    correct_m = _LAST_CORRECT_RE.search(raw)
+    terms_m = _LAST_TERMS_RE.search(raw)
+    correct = correct_m.group(1).lower() if correct_m else None
     score = None
     if checks_m:
         yes_no = [part.strip().lower() == "yes" for part in checks_m.group(1).split(",")]
@@ -203,4 +341,38 @@ def parse_summary(raw: str, last_answer: str = "") -> tuple[str, str, int | None
             "\n".join(f"{n}: {'yes' if v else 'no'}" for n, v in zip(names, yes_no, strict=True)),
             len(last_answer.split()),
         )
-    return a, b, score, (_clean(better_m.group(1)) if better_m else None) or None
+    return Summary(
+        strength=a,
+        step=b,
+        score=_apply_correctness(score, correct),
+        better=(_clean(better_m.group(1)) if better_m else None) or None,
+        correct=correct,
+        terms=parse_terms(terms_m.group(1)) if terms_m else [],
+    )
+
+
+_PLAN_Q_RE = re.compile(r"(?i)^[\s*#>\-]*(?:q|question)\s*(\d{1,2})\s*[:.)\-]\s*\**\s*(.+?)\s*\**\s*$")
+_PLAN_COVERS_RE = re.compile(r"(?i)^[\s*#>\-]*covers?\s*[:\-]\s*\**\s*(.+?)\s*\**\s*$")
+
+
+def parse_plan(raw: str, count: int, questions: list[str] | None = None) -> list[PlanItem]:
+    """"Q1: … / COVERS: a; b" pairs -> PlanItems. With fixed `questions` only the notes are taken from the model.
+
+    Returns [] when nothing usable came back for a free plan (fewer than two real questions)."""
+    asked: list[str] = []
+    covers: list[list[str]] = []
+    for line in raw.splitlines():
+        q = _PLAN_Q_RE.match(line)
+        c = _PLAN_COVERS_RE.match(line)
+        if q:
+            asked.append(_clean(q.group(2)))
+            covers.append([])
+        elif c and covers:
+            covers[-1] = [p.strip(" .*")[:160] for p in c.group(1).split(";") if len(p.strip(" .*")) > 2][:4]
+    if questions:
+        return [
+            PlanItem(question=q, covers=covers[i] if i < len(covers) else [])
+            for i, q in enumerate(questions)
+        ]
+    items = [PlanItem(question=q, covers=c) for q, c in zip(asked, covers, strict=True) if len(q) >= 12]
+    return items[:count] if len(items) >= 2 else []

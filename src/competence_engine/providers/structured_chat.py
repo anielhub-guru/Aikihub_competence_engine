@@ -6,11 +6,11 @@ from abc import abstractmethod
 from pydantic import ValidationError
 
 from competence_engine.providers import coaching
-from competence_engine.providers.base import LLMProvider
+from competence_engine.providers.base import LLMProvider, Review, Summary
 from competence_engine.providers.errors import ProviderError
 from competence_engine.schemas.evidence import EvidenceItem, ExtractionResult
 from competence_engine.schemas.framework import CompetencyPack, Indicator
-from competence_engine.schemas.interview import Turn
+from competence_engine.schemas.interview import PlanItem, Turn
 
 
 def _normalise(text: str) -> str:
@@ -101,32 +101,35 @@ class StructuredChatProvider(LLMProvider):
         target_indicator: Indicator,
         context: str = "",
     ) -> str:
-        _, _, _, question = await self.generate_followup_with_tip(pack, turns, target_indicator, context)
-        return question
+        return (await self.generate_followup_with_tip(pack, turns, target_indicator, context)).question
 
     async def generate_followup_with_tip(
         self,
         pack: CompetencyPack,
         turns: list[Turn],
-        target_indicator: Indicator,
+        target_indicator: Indicator | None,
         context: str = "",
-    ) -> tuple[int | None, str | None, str | None, str]:
+        planned_next: str | None = None,
+        probe: bool = False,
+    ) -> Review:
         del pack
-        messages = coaching.followup_messages(turns, target_indicator, context)
-        score, tip, better, question = coaching.parse_reply(
-            await self._complete(messages, json_mode=False), _last_answer(turns)
-        )
-        if not question:
+        messages = coaching.followup_messages(turns, target_indicator, context, planned_next, probe)
+        review = coaching.parse_review(await self._complete(messages, json_mode=False), _last_answer(turns))
+        if not review.question:
             raise ProviderError("empty_response", "The model returned an empty follow-up question.")
-        return score, tip, better, question
+        return review
 
-    async def generate_coaching_summary(
-        self, turns: list[Turn], context: str
-    ) -> tuple[str, str, int | None, str | None] | None:
+    async def generate_coaching_summary(self, turns: list[Turn], context: str) -> Summary | None:
         return coaching.parse_summary(
             await self._complete(coaching.summary_messages(turns, context), json_mode=False),
             _last_answer(turns),
         )
+
+    async def generate_plan(
+        self, context: str, count: int, questions: list[str] | None = None
+    ) -> list[PlanItem]:
+        raw = await self._complete(coaching.plan_messages(context, count, questions), json_mode=False)
+        return coaching.parse_plan(raw, count, questions)
 
     async def generate_opening(self, pack: CompetencyPack, context: str) -> str:
         if not context.strip():

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from competence_engine import __version__
 from competence_engine.engine import CompetenceEngine
-from competence_engine.packs import get_demonstration_pack
+from competence_engine.packs import get_demonstration_pack, get_drill_pack
 from competence_engine.providers.config import ProviderSettings
 from competence_engine.providers.errors import ProviderError
 from competence_engine.providers.factory import create_provider
@@ -30,18 +30,34 @@ default_provider = create_provider(provider_settings)
 engine = CompetenceEngine(provider=default_provider, store=default_store)
 
 # Register demonstration pack on startup
-demo_pack = get_demonstration_pack()
-engine.register_pack(demo_pack)
+engine.register_pack(get_demonstration_pack())
+engine.register_pack(get_drill_pack())
 
 
 class StartInterviewRequest(BaseModel):
     framework_id: str = Field(..., description="Framework ID")
     participant_id: str = Field("anonymous", description="Participant ID")
     context: str = Field("", description="What the participant said about themselves and their goal")
+    questions: list[str] = Field(
+        default_factory=list,
+        description="Retake: ask exactly these questions, in order, instead of writing new ones",
+    )
 
 
 class SubmitResponseRequest(BaseModel):
     text: str = Field(..., description="Participant text response")
+
+
+def _provider_http_error(e: ProviderError) -> HTTPException:
+    provider_status = {
+        "rate_limited": status.HTTP_503_SERVICE_UNAVAILABLE,
+        "timeout": status.HTTP_504_GATEWAY_TIMEOUT,
+        "unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
+    }.get(e.code, status.HTTP_502_BAD_GATEWAY)
+    return HTTPException(
+        status_code=provider_status,
+        detail={"error": f"PROVIDER_{e.code.upper()}", "message": str(e)},
+    )
 
 
 @app.get("/health", tags=["Health"])
@@ -74,12 +90,15 @@ async def start_interview(req: StartInterviewRequest) -> InterviewSession:
             framework_id=req.framework_id,
             participant_id=req.participant_id,
             context=req.context,
+            questions=req.questions,
         )
     except KeyError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": "FRAMEWORK_NOT_FOUND", "message": str(e)},
         ) from e
+    except ProviderError as e:
+        raise _provider_http_error(e) from e
 
 
 @app.get("/api/v1/interviews/{session_id}", tags=["Interviews"])
@@ -108,15 +127,7 @@ async def submit_response(session_id: str, req: SubmitResponseRequest) -> TurnFe
             detail={"error": "SESSION_CLOSED", "message": str(e)},
         ) from e
     except ProviderError as e:
-        provider_status = {
-            "rate_limited": status.HTTP_503_SERVICE_UNAVAILABLE,
-            "timeout": status.HTTP_504_GATEWAY_TIMEOUT,
-            "unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
-        }.get(e.code, status.HTTP_502_BAD_GATEWAY)
-        raise HTTPException(
-            status_code=provider_status,
-            detail={"error": f"PROVIDER_{e.code.upper()}", "message": str(e)},
-        ) from e
+        raise _provider_http_error(e) from e
 
 
 @app.post("/api/v1/interviews/{session_id}/complete", tags=["Interviews"])

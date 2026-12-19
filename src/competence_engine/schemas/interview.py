@@ -23,6 +23,23 @@ class CompletionReason(str, Enum):
     INSUFFICIENT_PARTICIPANT_RESPONSE = "INSUFFICIENT_PARTICIPANT_RESPONSE"
 
 
+class Term(BaseModel):
+    """A key term and a one-line plain definition, shown to the person as a quick-read tooltip."""
+
+    term: str = Field(..., description="The word or concept")
+    definition: str = Field(..., description="One-line plain-English definition")
+
+
+class PlanItem(BaseModel):
+    """One planned question of a drill, written when the session starts."""
+
+    question: str = Field(..., description="The question to ask")
+    covers: list[str] = Field(
+        default_factory=list,
+        description="Private notes for the judge: what a good answer includes. Never shown as 'the answer'.",
+    )
+
+
 class Turn(BaseModel):
     turn_id: str = Field(..., description="Unique turn identifier (e.g., turn_1)")
     question: str = Field(..., description="Question delivered to participant")
@@ -30,6 +47,10 @@ class Turn(BaseModel):
     answer_score: int | None = Field(None, description="Coach's 1-10 rating of the response to this turn")
     coaching_tip: str | None = Field(None, description="Advice for a stronger answer to this turn's question")
     better_answer: str | None = Field(None, description="Example of a stronger answer to this turn's question")
+    correct: str | None = Field(None, description="Fact check of the response: yes, no or unsure")
+    terms: list[Term] = Field(default_factory=list, description="Key terms for this question, defined")
+    covers: list[str] = Field(default_factory=list, description="Private notes on what a good answer covers (drill)")
+    probe: bool = Field(False, description="Drill: an adaptive depth probe built from the previous answer, not a planned question")
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     evidence_extracted: list[EvidenceItem] = Field(default_factory=list)
 
@@ -46,6 +67,12 @@ class InterviewSession(BaseModel):
     evidence: list[EvidenceItem] = Field(default_factory=list, description="All accumulated evidence items")
     completion_reason: CompletionReason | None = Field(None, description="Reason for session completion")
     coaching_summary: dict | None = Field(None, description="Cached model-written coaching summary")
+    plan: list[PlanItem] = Field(
+        default_factory=list, description="Drill: the questions written at launch, asked in order (empty = free flow)"
+    )
+    probes: bool = Field(
+        False, description="Drill: ask an adaptive depth probe after each planned opener (off for retakes)"
+    )
     participant_context: str = Field(
         "", description="What the participant said about themselves and their goal (steers the questions)"
     )

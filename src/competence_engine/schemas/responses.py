@@ -3,6 +3,7 @@
 from pydantic import BaseModel, Field
 
 from competence_engine.schemas.evidence import EvidenceItem
+from competence_engine.schemas.interview import Term
 
 
 class TurnFeedback(BaseModel):
@@ -46,5 +47,7 @@ class TurnFeedback(BaseModel):
     coaching_tip: str | None = Field(
         None, description="One short suggestion for giving a stronger answer, based on the last answer"
     )
+    correct: str | None = Field(None, description="Fact check of the answer just given: yes, no or unsure")
+    terms: list[Term] = Field(default_factory=list, description="Key terms for the question just answered, defined")
     questions_asked: int = Field(..., description="Total questions asked including this turn")
     question_budget: int = Field(..., description="Maximum questions configured for the session")
