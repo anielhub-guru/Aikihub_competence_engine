@@ -104,7 +104,7 @@ class OllamaProvider(LLMProvider):
         del pack
         messages = coaching.followup_messages(turns, target_indicator, context, planned_next, probe)
         raw = await self._call_ollama(messages, format_json=False, max_tokens=420)
-        return coaching.parse_review(raw, _last_answer(turns))
+        return coaching.parse_review(raw, _last_answer(turns), planned_next)
 
     async def generate_coaching_summary(self, turns: list[Turn], context: str) -> Summary | None:
         raw = await self._call_ollama(

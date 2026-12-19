@@ -20,56 +20,67 @@ OPENING_SYSTEM = (
     "4. Output only the question."
 )
 
-_FOLLOWUP_HEAD = (
-    "You are a warm, sharp conversation coach running a spoken practice session. You listen closely to the "
-    "person and help them give better answers.\n"
-    "Reply in EXACTLY this format, ten lines:\n"
-    "ON_TOPIC: <yes or no: did their LAST answer actually address the question asked?>\n"
-    "SPECIFIC: <yes or no: concrete details, names, numbers or steps, not generalities?>\n"
-    "REASONED: <yes or no: did they explain WHY, the logic behind it?>\n"
-    "EXAMPLE: <yes or no: did they give a real example or evidence?>\n"
-    "CORRECT: <yes, no or unsure: are the facts and claims in their last answer right?>\n"
-    "TIP: <one short sentence of specific advice that would make their last answer stronger>\n"
-    "BETTER: <a model answer to the question they were just asked, in the first person, 1-3 sentences, in "
-    "their own field, showing what a strong answer sounds like>\n"
-    "TERMS: <1-3 key terms the question is about, each as: term = one-line plain definition, separated by "
-    "semicolons>\n"
-    "QUESTION: <one natural spoken follow-up question>\n"
-    "Rules:\n"
-)
+def _head(with_question: bool) -> str:
+    lines = [
+        "You are a warm, sharp conversation coach running a spoken practice session. You listen closely to the "
+        "person and help them give better answers.",
+        "Reply in EXACTLY this format, {n} lines:",
+        "ON_TOPIC: <yes or no: did their LAST answer actually address the question asked?>",
+        "SPECIFIC: <yes or no: concrete details, names, numbers or steps, not generalities?>",
+        "REASONED: <yes or no: did they explain WHY, the logic behind it?>",
+        "EXAMPLE: <yes or no: did they give a real example or evidence?>",
+        "CORRECT: <yes, no or unsure: are the facts and claims in their last answer right?>",
+        "TIP: <one short sentence of specific advice that would make their last answer stronger>",
+        "BETTER: <a model answer to the question they were just asked, in the first person, 1-3 sentences, in "
+        "their own field, showing what a strong answer sounds like>",
+        "TERMS: <1-3 key terms the question is about, each as: term = one-line plain definition, separated by "
+        "semicolons>",
+    ]
+    if with_question:
+        lines.append("QUESTION: <one natural spoken follow-up question>")
+    lines[1] = lines[1].format(n=len(lines) - 2)
+    return "\n".join(lines) + "\nRules:\n"
 
-_FOLLOWUP_COMMON = (
-    "{n}. The TIP is about how they answered (structure, concrete example, reasoning, result, clarity), "
+
+def _rules(items: list[str]) -> str:
+    return "".join(f"{i}. {text}\n" for i, text in enumerate(items, 1))
+
+
+_R_BUILD = "The QUESTION must build on a specific detail in their LAST answer, in their own subject and words."
+_R_NOREPEAT = "Never repeat or rephrase a question already asked. Never fall back to generic wording."
+_R_STEER = (
+    "Gently steer toward the missing area named below, but express it in terms of THEIR field, "
+    "not as a generic workplace or IT scenario."
+)
+_R_ONLY_LAST = (
+    "Rate and teach ONLY the last question and the answer given to it. Every line, including BETTER, TIP and "
+    "TERMS, is about that question alone. Never answer, mention or hint at any other question."
+)
+_R_TIP = (
+    "The TIP is about how they answered (structure, concrete example, reasoning, result, clarity), "
     "and refers to what they actually said. If they steered toward their own strength without answering the "
-    "question asked, the TIP is: answer the question in one sentence first, then bridge to the strength.\n"
-    "{n1}. Keep the QUESTION under 30 words, as if speaking. No preamble, no indicator names or IDs.\n"
-    "{n2}. Be a strict judge for the four yes/no lines: answer \"yes\" only when it is clearly true. Most spoken "
+    "question asked, the TIP is: answer the question in one sentence first, then bridge to the strength."
+)
+_R_LEN = "Keep the QUESTION under 30 words, as if speaking. No preamble, no indicator names or IDs."
+_R_STRICT = (
+    "Be a strict judge for the four yes/no lines: answer \"yes\" only when it is clearly true. Most spoken "
     "answers are not specific, not reasoned and have no example. If they said they don't know, couldn't think "
     "of anything, or dodged the question, all four are \"no\", CORRECT is \"unsure\", the TIP says how to handle "
     "not knowing (say what they do know, reason it out loud, or name the first step), and BETTER shows exactly "
-    "that.\n"
-    "{n3}. CORRECT is \"no\" ONLY when you are confident something they said is factually wrong (use the private "
+    "that."
+)
+_R_CORRECT = (
+    "CORRECT is \"no\" ONLY when you are confident something they said is factually wrong (use the private "
     "notes below if given). If you cannot tell, or they made no factual claim, it is \"unsure\". When it is \"no\" "
     "or they did not know, BETTER must state the correct fact plainly, and TERMS must define the concept they "
     "missed. TERMS are plain definitions of the ideas the question is about, never about the person."
 )
 
-FOLLOWUP_SYSTEM = (
-    _FOLLOWUP_HEAD
-    + "1. The QUESTION must build on a specific detail in their LAST answer, in their own subject and words.\n"
-    "2. Never repeat or rephrase a question already asked. Never fall back to generic wording.\n"
-    "3. Gently steer toward the missing area named below, but express it in terms of THEIR field, "
-    "not as a generic workplace or IT scenario.\n"
-    + _FOLLOWUP_COMMON.format(n=4, n1=5, n2=6, n3=7)
-)
+FOLLOWUP_SYSTEM = _head(True) + _rules([_R_BUILD, _R_NOREPEAT, _R_STEER, _R_TIP, _R_LEN, _R_STRICT, _R_CORRECT])
 
-# Drill: the questions were written when the session started. The model only rates, teaches and passes the
-# planned question through; it never invents the next question.
-DRILL_SYSTEM = (
-    _FOLLOWUP_HEAD
-    + "1. QUESTION must be the next planned question given below, copied word for word.\n"
-    + _FOLLOWUP_COMMON.format(n=2, n1=3, n2=4, n3=5)
-)
+# Drill: the next question was written when the session started and is added by the engine. The model never sees
+# it (a small model answers it instead of the question just asked) and only rates, checks and teaches.
+DRILL_SYSTEM = _head(False) + _rules([_R_ONLY_LAST, _R_TIP, _R_STRICT, _R_CORRECT])
 
 PLAN_SYSTEM = (
     "You write the question list for a spoken screening-interview practice session. You are given what the "
@@ -126,22 +137,34 @@ def followup_messages(
     planned_next: str | None = None,
     probe: bool = False,
 ) -> list[dict[str, str]]:
+    """`planned_next` only switches to the drill format; the planned question itself is never shown to the model."""
     transcript = "\n".join(
         f"Coach: {t.question}\nPerson: {t.response or '(no answer)'}" for t in turns
     )
     asked = "\n".join(f"- {t.question}" for t in turns)
     about = context.strip() or "(they did not say)"
+    last = turns[-1] if turns else None
     if planned_next:
-        steer = f"Next planned question (copy it word for word as QUESTION): {planned_next}\n\n"
-    elif probe:
-        steer = (
-            "Depth probe: write ONE question that follows a specific claim or area they just raised and tests how "
-            "deep their knowledge goes: the mechanism, a number, a failure case or a trade-off. Stay inside the "
-            "subject of the question they just answered; if they bridged to a strength outside it, ask how that "
-            "strength applies to that question.\n\n"
+        steer = ""
+        ending = "Now write the four checks, CORRECT, TIP, BETTER and TERMS, about the LAST question and answer only:"
+        focus = (
+            f"The question to judge (the last one asked): {last.question}\n"
+            f"Their answer to it: {last.response or '(no answer)'}\n\n"
+            if last
+            else ""
         )
     else:
-        steer = f"Missing area to steer toward: {target.description if target else '(none)'}\n\n"
+        ending = "Now write the four checks, CORRECT, TIP, BETTER, TERMS and QUESTION:"
+        focus = ""
+        if probe:
+            steer = (
+                "Depth probe: write ONE question that follows a specific claim or area they just raised and tests "
+                "how deep their knowledge goes: the mechanism, a number, a failure case or a trade-off. Stay "
+                "inside the subject of the question they just answered; if they bridged to a strength outside "
+                "it, ask how that strength applies to that question.\n\n"
+            )
+        else:
+            steer = f"Missing area to steer toward: {target.description if target else '(none)'}\n\n"
     return [
         {"role": "system", "content": DRILL_SYSTEM if planned_next else FOLLOWUP_SYSTEM},
         {
@@ -150,9 +173,10 @@ def followup_messages(
                 f"About the person: {about}\n\n"
                 f"Conversation so far:\n{transcript}\n\n"
                 f"Questions already asked (do not repeat):\n{asked}\n\n"
-                f"{_covers_block(turns[-1] if turns else None)}"
+                f"{_covers_block(last)}"
                 f"{steer}"
-                "Now write the four checks, CORRECT, TIP, BETTER, TERMS and QUESTION:"
+                f"{focus}"
+                f"{ending}"
             ),
         },
     ]
@@ -241,16 +265,20 @@ def _apply_correctness(score: int | None, correct: str | None) -> int | None:
     return min(score, WRONG_ANSWER_CAP) if score and correct == "no" else score
 
 
-def parse_review(raw: str, answer: str = "") -> Review:
+def parse_review(raw: str, answer: str = "", planned_next: str | None = None) -> Review:
     """Split "ON_TOPIC … CORRECT … TIP … BETTER … TERMS … QUESTION …" into a Review.
 
+    With `planned_next` (drill) there is no QUESTION line: the planned question is the next question.
     If the model ignored the format, the whole reply is the question."""
     text = raw.strip()
-    question_match = _QUESTION_RE.search(text)
-    if not question_match:
-        return Review(question=_clean(text))
-    question = _clean(question_match.group(1))
-    head = text[: question_match.start()]
+    if planned_next:
+        head, question = text, planned_next
+    else:
+        question_match = _QUESTION_RE.search(text)
+        if not question_match:
+            return Review(question=_clean(text))
+        question = _clean(question_match.group(1))
+        head = text[: question_match.start()]
     score = score_from_checks(head, len(answer.split()))
     if score is None:
         score_match = _SCORE_RE.search(head)

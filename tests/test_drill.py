@@ -159,3 +159,29 @@ def test_probe_budget_keeps_domain_questions_the_majority() -> None:
     assert [probe_count(n) for n in (1, 2, 5, 8, 10)] == [0, 1, 1, 2, 3]
     for planned in range(2, 11):
         assert probe_count(planned) * 2 <= planned  # domain questions are always the clear majority
+
+
+def test_the_judge_never_sees_the_next_planned_question() -> None:
+    from competence_engine.providers.coaching import followup_messages
+    from competence_engine.schemas.interview import Turn
+
+    turns = [Turn(turn_id="turn_1", question="What flaws does automated testing have?", response="It misses bugs.")]
+    messages = followup_messages(turns, None, "Engineer", planned_next="How do you know a change is safe to merge?")
+    everything = messages[0]["content"] + messages[1]["content"]
+    assert "safe to merge" not in everything, "a small model answers the next question instead of the last one"
+    assert "QUESTION:" not in messages[0]["content"], "the drill reply has no QUESTION line"
+    assert "What flaws does automated testing have?" in messages[1]["content"]
+    assert "It misses bugs." in messages[1]["content"]
+
+
+def test_a_drill_reply_without_a_question_line_still_parses() -> None:
+    review = parse_review(
+        ALL_YES + "CORRECT: no\nTIP: Lead with the verdict.\nBETTER: Tests only check what was thought of.\n"
+        "TERMS: coverage = how much code the tests run",
+        "word " * 90,
+        planned_next="Next planned question?",
+    )
+    assert review.question == "Next planned question?"
+    assert (review.correct, review.score) == ("no", 4)
+    assert review.tip == "Lead with the verdict." and review.better == "Tests only check what was thought of."
+    assert [t.term for t in review.terms] == ["coverage"]

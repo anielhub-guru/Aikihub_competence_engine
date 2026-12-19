@@ -114,7 +114,9 @@ class StructuredChatProvider(LLMProvider):
     ) -> Review:
         del pack
         messages = coaching.followup_messages(turns, target_indicator, context, planned_next, probe)
-        review = coaching.parse_review(await self._complete(messages, json_mode=False), _last_answer(turns))
+        review = coaching.parse_review(
+            await self._complete(messages, json_mode=False), _last_answer(turns), planned_next
+        )
         if not review.question:
             raise ProviderError("empty_response", "The model returned an empty follow-up question.")
         return review
