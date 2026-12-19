@@ -38,7 +38,8 @@ def test_score_comes_from_the_checks_not_the_models_number() -> None:
     assert score_from_checks(all_yes, 100) == 10
     assert score_from_checks(all_yes, 10) == 8
     assert score_from_checks("ON_TOPIC: yes\nSPECIFIC: no\nREASONED: no\nEXAMPLE: no", 30) == 2
-    assert score_from_checks("ON_TOPIC: no\nSPECIFIC: yes\nREASONED: yes\nEXAMPLE: yes", 90) == 1
+    assert score_from_checks("ON_TOPIC: no\nSPECIFIC: yes\nREASONED: yes\nEXAMPLE: yes", 90) == 2
+    assert score_from_checks("ON_TOPIC: no\nSPECIFIC: no\nREASONED: no\nEXAMPLE: no", 10) == 1
     assert score_from_checks("no checks here", 50) is None
 
 

@@ -6,7 +6,7 @@ from abc import abstractmethod
 from pydantic import ValidationError
 
 from competence_engine.providers import coaching
-from competence_engine.providers.base import LLMProvider, Review, Summary
+from competence_engine.providers.base import FALLBACK_FOLLOWUP, LLMProvider, Review, Summary
 from competence_engine.providers.errors import ProviderError
 from competence_engine.schemas.evidence import EvidenceItem, ExtractionResult
 from competence_engine.schemas.framework import CompetencyPack, Indicator
@@ -118,7 +118,7 @@ class StructuredChatProvider(LLMProvider):
             await self._complete(messages, json_mode=False), _last_answer(turns), planned_next
         )
         if not review.question:
-            raise ProviderError("empty_response", "The model returned an empty follow-up question.")
+            review.question = FALLBACK_FOLLOWUP
         return review
 
     async def generate_coaching_summary(self, turns: list[Turn], context: str) -> Summary | None:

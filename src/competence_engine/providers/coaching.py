@@ -25,10 +25,10 @@ def _head(with_question: bool) -> str:
         "You are a warm, sharp conversation coach running a spoken practice session. You listen closely to the "
         "person and help them give better answers.",
         "Reply in EXACTLY this format, {n} lines:",
-        "ON_TOPIC: <yes or no: did their LAST answer actually address the question asked?>",
-        "SPECIFIC: <yes or no: concrete details, names, numbers or steps, not generalities?>",
-        "REASONED: <yes or no: did they explain WHY, the logic behind it?>",
-        "EXAMPLE: <yes or no: did they give a real example or evidence?>",
+        "ON_TOPIC: <yes, partly or no: did their LAST answer address the question asked?>",
+        "SPECIFIC: <yes, partly or no: concrete details, names, numbers or steps, not generalities?>",
+        "REASONED: <yes, partly or no: did they explain WHY, the logic behind it?>",
+        "EXAMPLE: <yes, partly or no: did they give a real, specific example or evidence?>",
         "CORRECT: <yes, no or unsure: are the facts and claims in their last answer right?>",
         "TIP: <one short sentence of specific advice that would make their last answer stronger>",
         "BETTER: <a model answer to the question they were just asked, in the first person, 1-3 sentences, in "
@@ -63,11 +63,12 @@ _R_TIP = (
 )
 _R_LEN = "Keep the QUESTION under 30 words, as if speaking. No preamble, no indicator names or IDs."
 _R_STRICT = (
-    "Be a strict judge for the four yes/no lines: answer \"yes\" only when it is clearly true. Most spoken "
-    "answers are not specific, not reasoned and have no example. If they said they don't know, couldn't think "
-    "of anything, or dodged the question, all four are \"no\", CORRECT is \"unsure\", the TIP says how to handle "
-    "not knowing (say what they do know, reason it out loud, or name the first step), and BETTER shows exactly "
-    "that."
+    "Judge the four checks honestly and tell answers apart: \"yes\" only when it is clearly and fully true "
+    "(a yes for EXAMPLE needs a real case with who, what or a number); \"partly\" when it is there but thin or "
+    "vague; \"no\" only when it is missing. Real answers are usually a mix, so do not answer all \"no\" or all "
+    "\"yes\". If they said they don't know, couldn't think of anything, or dodged the question, all four are "
+    "\"no\", CORRECT is \"unsure\", the TIP says how to handle not knowing (say what they do know, reason it out "
+    "loud, or name the first step), and BETTER shows exactly that."
 )
 _R_CORRECT = (
     "CORRECT is \"no\" ONLY when you are confident something they said is factually wrong (use the private "
@@ -197,9 +198,10 @@ def plan_messages(context: str, count: int, questions: list[str] | None = None) 
 
 
 _FLAG_RE = {
-    name: re.compile(rf"(?i)\b{name}\s*[:\-]\s*\**\s*(yes|no)\b")
+    name: re.compile(rf"(?i)\b{name}\s*[:\-]\s*\**\s*(yes|partly|no)\b")
     for name in ("on_topic", "specific", "reasoned", "example")
 }
+_LABEL_RE = re.compile(r"(?im)^\s*\**\s*(?:on_topic|specific|reasoned|example|correct|tip|better|terms)\s*[:\-]")
 _CORRECT_RE = re.compile(r"(?i)\bcorrect\s*[:\-]\s*\**\s*(yes|no|unsure)\b")
 _SCORE_RE = re.compile(r"(?i)\bscore\s*[:\-]\s*\**\s*(\d{1,2})")
 _QUESTION_RE = re.compile(r"(?is)\bquestion\s*[:\-]\s*(.+)$")
@@ -209,6 +211,12 @@ _TERMS_RE = re.compile(r"(?is)\bterms\s*[:\-]\s*(.+?)(?=\n\s*\**\s*question\s*[:
 
 # A confident "that's wrong" caps the rating: a polished wrong answer must not look good.
 WRONG_ANSWER_CAP = 4
+# A 9 or 10 needs the facts confirmed right, not just "no wrong claim spotted".
+UNCONFIRMED_CAP = 8
+# An answer judged off the question can't score well, but one wrong flag shouldn't flatten everything to 1.
+OFF_TOPIC_CAP = 2
+
+_POINTS = {"yes": 2, "partly": 1, "no": 0}
 
 
 def _clean(text: str) -> str:
@@ -238,22 +246,20 @@ def parse_terms(text: str | None, limit: int = 3) -> list[Term]:
 
 
 def score_from_checks(text: str, words: int) -> int | None:
-    """Score from the four yes/no checks, computed here instead of trusting a model's own number.
+    """Score from the four checks, computed here instead of trusting a model's own number.
 
-    Off-topic = 1. Otherwise 2 for answering, +2 each for specifics, reasoning and an example, +1 at 40 words and
-    +1 at 80 (a real answer takes some saying). Typical spoken answers land 2-6; 8+ needs all of it."""
-    flags = {}
+    Each check is worth 2 (yes), 1 (partly) or 0 (no), plus 1 at 40 words and 1 at 80 (a real answer takes some
+    saying). Judged off the question caps it at 2. Typical spoken answers land 3-7; 9+ needs all of it."""
+    points: dict[str, int] = {}
     for name, pattern in _FLAG_RE.items():
         match = pattern.search(text)
         if not match:
             return None
-        flags[name] = match.group(1).lower() == "yes"
-    if not flags["on_topic"]:
-        return 1
-    return min(
-        10,
-        2 + 2 * flags["specific"] + 2 * flags["reasoned"] + 2 * flags["example"] + (words >= 40) + (words >= 80),
-    )
+        points[name] = _POINTS[match.group(1).lower()]
+    score = sum(points.values()) + (words >= 40) + (words >= 80)
+    if points["on_topic"] == 0:
+        score = min(score, OFF_TOPIC_CAP)
+    return max(1, min(10, score))
 
 
 def _correct_flag(text: str) -> str | None:
@@ -262,7 +268,11 @@ def _correct_flag(text: str) -> str | None:
 
 
 def _apply_correctness(score: int | None, correct: str | None) -> int | None:
-    return min(score, WRONG_ANSWER_CAP) if score and correct == "no" else score
+    if not score:
+        return score
+    if correct == "no":
+        return min(score, WRONG_ANSWER_CAP)
+    return score if correct == "yes" else min(score, UNCONFIRMED_CAP)
 
 
 def parse_review(raw: str, answer: str = "", planned_next: str | None = None) -> Review:
@@ -275,10 +285,13 @@ def parse_review(raw: str, answer: str = "", planned_next: str | None = None) ->
         head, question = text, planned_next
     else:
         question_match = _QUESTION_RE.search(text)
-        if not question_match:
+        if question_match:
+            question = _clean(question_match.group(1))
+            head = text[: question_match.start()]
+        elif _LABEL_RE.search(text):
+            head, question = text, ""  # the checks without a question: the provider supplies a safe one
+        else:
             return Review(question=_clean(text))
-        question = _clean(question_match.group(1))
-        head = text[: question_match.start()]
     score = score_from_checks(head, len(answer.split()))
     if score is None:
         score_match = _SCORE_RE.search(head)
@@ -309,8 +322,8 @@ SUMMARY_SYSTEM = (
     "STRENGTH: <2-3 sentences on what they did well, quoting a short phrase they actually said>\n"
     "NEXT STEP: <2-3 sentences: the single most useful change, with a concrete example of how they could say it "
     "better in their own field>\n"
-    "LAST CHECKS: <four words, yes or no, comma-separated, for their FINAL answer: addressed the question, "
-    "was specific, explained why, gave an example. Be strict: most answers are no, no, no, no>\n"
+    "LAST CHECKS: <four words, each yes, partly or no, comma-separated, for their FINAL answer: addressed the "
+    "question, was specific, explained why, gave a real example. Tell answers apart: use partly for thin ones>\n"
     "LAST CORRECT: <yes, no or unsure: are the facts in their FINAL answer right? \"no\" only if you are confident>\n"
     "LAST TERMS: <1-3 key terms the final question is about, each as: term = one-line plain definition, separated "
     "by semicolons>\n"
@@ -339,7 +352,9 @@ def summary_messages(turns: list[Turn], context: str) -> list[dict[str, str]]:
 
 
 _NEXT_RE = re.compile(r"(?is)\bnext\s*step\s*[:\-]\s*(.+?)(?=\n\s*\**\s*last\s*checks\s*[:\-]|\Z)")
-_LAST_CHECKS_RE = re.compile(r"(?i)\blast\s*checks\s*[:\-]\s*\**\s*((?:yes|no)\s*,\s*(?:yes|no)\s*,\s*(?:yes|no)\s*,\s*(?:yes|no))")
+_LAST_CHECKS_RE = re.compile(
+    r"(?i)\blast\s*checks\s*[:\-]\s*\**\s*((?:yes|partly|no)\s*,\s*(?:yes|partly|no)\s*,\s*(?:yes|partly|no)\s*,\s*(?:yes|partly|no))"
+)
 _LAST_CORRECT_RE = re.compile(r"(?i)\blast\s*correct\s*[:\-]\s*\**\s*(yes|no|unsure)\b")
 _LAST_TERMS_RE = re.compile(r"(?is)\blast\s*terms\s*[:\-]\s*(.+?)(?=\n\s*\**\s*last\s*better\s*[:\-]|\Z)")
 _LAST_BETTER_RE = re.compile(r"(?is)\blast\s*better\s*[:\-]\s*(.+)$")
@@ -363,10 +378,10 @@ def parse_summary(raw: str, last_answer: str = "") -> Summary | None:
     correct = correct_m.group(1).lower() if correct_m else None
     score = None
     if checks_m:
-        yes_no = [part.strip().lower() == "yes" for part in checks_m.group(1).split(",")]
+        answers = [part.strip().lower() for part in checks_m.group(1).split(",")]
         names = ("on_topic", "specific", "reasoned", "example")
         score = score_from_checks(
-            "\n".join(f"{n}: {'yes' if v else 'no'}" for n, v in zip(names, yes_no, strict=True)),
+            "\n".join(f"{n}: {a}" for n, a in zip(names, answers, strict=True)),
             len(last_answer.split()),
         )
     return Summary(

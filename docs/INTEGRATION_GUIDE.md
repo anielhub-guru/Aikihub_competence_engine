@@ -54,7 +54,7 @@ Configure model providers before launching the server:
 ```bash
 # Ollama (Default)
 export COMPETENCE_ENGINE_PROVIDER=ollama
-export COMPETENCE_ENGINE_MODEL=llama3.2
+export COMPETENCE_ENGINE_MODEL=gemma4:e4b-it-qat
 
 # OpenAI
 export COMPETENCE_ENGINE_PROVIDER=openai

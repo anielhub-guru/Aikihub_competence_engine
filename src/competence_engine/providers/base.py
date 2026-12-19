@@ -8,6 +8,10 @@ from competence_engine.schemas.framework import CompetencyPack, Indicator
 from competence_engine.schemas.interview import PlanItem, Term, Turn
 
 
+# Used when the model gives its checks but no usable follow-up question: never show raw model output as a question.
+FALLBACK_FOLLOWUP = "Go a level deeper on that: how does it actually work, and when would it fail?"
+
+
 @dataclass
 class Review:
     """Feedback on the last answer plus the next question. Anything the model didn't give is None / empty."""
@@ -71,7 +75,7 @@ class LLMProvider(ABC):
         if planned_next:
             return Review(question=planned_next)
         if probe or target_indicator is None:
-            return Review(question="Go a level deeper on that: how does it actually work, and when would it fail?")
+            return Review(question=FALLBACK_FOLLOWUP)
         return Review(question=await self.generate_followup(pack, turns, target_indicator, context))
 
     async def generate_coaching_summary(self, turns: list[Turn], context: str) -> Summary | None:

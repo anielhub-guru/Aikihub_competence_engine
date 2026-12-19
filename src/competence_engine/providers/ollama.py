@@ -8,7 +8,7 @@ import httpx
 from pydantic import ValidationError
 
 from competence_engine.providers import coaching
-from competence_engine.providers.base import LLMProvider, Review, Summary
+from competence_engine.providers.base import FALLBACK_FOLLOWUP, LLMProvider, Review, Summary
 from competence_engine.providers.errors import (
     map_transport_error,
     raise_for_provider_status,
@@ -29,7 +29,7 @@ class OllamaProvider(LLMProvider):
 
     def __init__(
         self,
-        model: str = "llama3.2",
+        model: str = "gemma4:e4b-it-qat",
         base_url: str = "http://localhost:11434",
         timeout: float = 30.0,
     ) -> None:
@@ -104,7 +104,10 @@ class OllamaProvider(LLMProvider):
         del pack
         messages = coaching.followup_messages(turns, target_indicator, context, planned_next, probe)
         raw = await self._call_ollama(messages, format_json=False, max_tokens=420)
-        return coaching.parse_review(raw, _last_answer(turns), planned_next)
+        review = coaching.parse_review(raw, _last_answer(turns), planned_next)
+        if not review.question:
+            review.question = FALLBACK_FOLLOWUP
+        return review
 
     async def generate_coaching_summary(self, turns: list[Turn], context: str) -> Summary | None:
         raw = await self._call_ollama(

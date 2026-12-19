@@ -44,7 +44,7 @@ default and requires no API key:
 
 ```bash
 export COMPETENCE_ENGINE_PROVIDER=ollama
-export COMPETENCE_ENGINE_MODEL=llama3.2
+export COMPETENCE_ENGINE_MODEL=gemma4:e4b-it-qat
 ```
 
 Cloud providers require an explicit model and an environment-only API key:

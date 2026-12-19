@@ -87,7 +87,7 @@ class ProviderSettings:
         model = values.get("COMPETENCE_ENGINE_MODEL", "").strip()
         model = model or values.get(model_variable, "").strip()
         if provider == "ollama" and not model:
-            model = "llama3.2"
+            model = "gemma4:e4b-it-qat"
         if not model:
             raise ProviderConfigurationError(
                 f"Set COMPETENCE_ENGINE_MODEL or {model_variable} for provider '{provider}'."

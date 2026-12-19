@@ -34,7 +34,9 @@ def test_a_confident_wrong_answer_is_capped_but_unsure_is_not() -> None:
     assert wrong.score == 4 and wrong.correct == "no"
     assert [t.term for t in wrong.terms] == ["tuple"]
     unsure = parse_review(ALL_YES + "CORRECT: unsure\nTIP: t\nBETTER: b\nQUESTION: q?", "word " * 90)
-    assert unsure.score == 10 and unsure.correct == "unsure"
+    assert unsure.score == 8 and unsure.correct == "unsure", "a 9 or 10 needs the facts confirmed"
+    confirmed = parse_review(ALL_YES + "CORRECT: yes\nTIP: t\nBETTER: b\nQUESTION: q?", "word " * 90)
+    assert confirmed.score == 10
 
 
 def test_tip_and_better_do_not_swallow_terms() -> None:
@@ -185,3 +187,29 @@ def test_a_drill_reply_without_a_question_line_still_parses() -> None:
     assert (review.correct, review.score) == ("no", 4)
     assert review.tip == "Lead with the verdict." and review.better == "Tests only check what was thought of."
     assert [t.term for t in review.terms] == ["coverage"]
+
+
+def test_scores_spread_instead_of_collapsing_to_one_or_ten() -> None:
+    from competence_engine.providers.coaching import score_from_checks
+
+    mix = "ON_TOPIC: yes\nSPECIFIC: partly\nREASONED: partly\nEXAMPLE: no"
+    assert score_from_checks(mix, 50) == 5
+    assert score_from_checks(mix, 100) == 6
+    assert score_from_checks("ON_TOPIC: partly\nSPECIFIC: yes\nREASONED: partly\nEXAMPLE: no", 120) == 6
+    # one wrong "off topic" flag no longer flattens a good answer to 1 (but it can't score well)
+    assert score_from_checks("ON_TOPIC: no\nSPECIFIC: yes\nREASONED: yes\nEXAMPLE: yes", 150) == 2
+    # a model that says "yes" to everything still can't hand out a 9 or 10 without confirmed facts
+    assert parse_review(ALL_YES + "CORRECT: unsure\nTIP: t\nBETTER: b\nQUESTION: q?", "word " * 150).score == 8
+
+
+def test_checks_without_a_question_never_become_the_question() -> None:
+    raw = "ON_TOPIC: no\nSPECIFIC: no\nREASONED: no\nEXAMPLE: no\nCORRECT: no\nTIP: Give an example."
+    review = parse_review(raw, "word " * 20)
+    assert review.question == "", "the provider replaces it with a safe question"
+    assert review.tip == "Give an example."
+    assert "ON_TOPIC" not in review.question
+    # plain text with no labels is still taken as the question
+    assert parse_review("What did you check first?").question == "What did you check first?"
+    # partly is understood in the end-of-session checks too
+    summary = parse_summary("STRENGTH: s.\nNEXT STEP: n.\nLAST CHECKS: yes, partly, partly, no\nLAST CORRECT: yes\nLAST BETTER: b.", "word " * 50)
+    assert summary is not None and summary.score == 5  # 2+1+1+0, +1 for 40 words

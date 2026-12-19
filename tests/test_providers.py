@@ -17,7 +17,7 @@ from competence_engine.schemas.interview import Turn
 def test_defaults_to_local_ollama() -> None:
     settings = ProviderSettings.from_env({})
     assert settings.provider == "ollama"
-    assert settings.model == "llama3.2"
+    assert settings.model == "gemma4:e4b-it-qat"
     assert settings.base_url == "http://localhost:11434"
 
 
